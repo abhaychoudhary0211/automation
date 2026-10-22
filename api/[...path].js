@@ -1,0 +1,389 @@
+/**
+ * Single Vercel serverless entry for authenticated data APIs.
+ * Heavy deps are dynamically imported inside the handler so boot never crashes
+ * before we can return JSON (unlike static imports of firebase-admin / clerk).
+ *
+ * Routes: /api/homes, /api/rooms, /api/devices, /api/devices/:id,
+ *         /api/automations, /api/automations/:id, /api/activity
+ */
+
+function send(res, status, body) {
+  res.statusCode = status
+  res.setHeader('Content-Type', 'application/json; charset=utf-8')
+  res.end(JSON.stringify(body))
+}
+
+function getPathSegments(req) {
+  const raw = req.query?.path
+  if (Array.isArray(raw)) return raw.map(String)
+  if (typeof raw === 'string' && raw.length) return raw.split('/').filter(Boolean)
+  const urlPath = String(req.url || '').split('?')[0]
+  return urlPath
+    .replace(/^\/api\/?/, '')
+    .split('/')
+    .filter(Boolean)
+}
+
+function loadServiceAccount() {
+  let raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim()
+  if (!raw) {
+    throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON is not set')
+  }
+  if (
+    (raw.startsWith("'") && raw.endsWith("'")) ||
+    (raw.startsWith('"') && raw.endsWith('"'))
+  ) {
+    raw = raw.slice(1, -1)
+  }
+  const sa = JSON.parse(raw)
+  if (typeof sa.private_key === 'string' && sa.private_key.includes('\\n')) {
+    sa.private_key = sa.private_key.replace(/\\n/g, '\n')
+  }
+  if (!sa.client_email || !sa.private_key) {
+    throw new Error('Service account JSON must include client_email and private_key')
+  }
+  return sa
+}
+
+let cachedDb = null
+
+async function getDb() {
+  if (cachedDb) return cachedDb
+  const { cert, getApps, initializeApp } = await import('firebase-admin/app')
+  const { getFirestore } = await import('firebase-admin/firestore')
+  if (!getApps().length) {
+    const sa = loadServiceAccount()
+    initializeApp({
+      credential: cert(sa),
+      projectId: sa.project_id || process.env.VITE_FIREBASE_PROJECT_ID,
+    })
+  }
+  cachedDb = getFirestore()
+  return cachedDb
+}
+
+async function requireUser(req) {
+  const header = req.headers?.authorization || req.headers?.Authorization
+  const auth = Array.isArray(header) ? header[0] : header
+  if (!auth?.startsWith('Bearer ')) {
+    const err = new Error('Missing or invalid Authorization header')
+    err.status = 401
+    throw err
+  }
+  const token = auth.slice('Bearer '.length).trim()
+  const { verifyToken } = await import('@clerk/backend')
+  const authorizedParties = [
+    process.env.CLERK_AUTHORIZED_PARTY,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
+    'https://automation-nexus.vercel.app',
+    'http://localhost:5173',
+  ].filter(Boolean)
+
+  try {
+    const payload = await verifyToken(token, {
+      secretKey: process.env.CLERK_SECRET_KEY,
+      authorizedParties,
+    })
+    if (!payload.sub) {
+      const err = new Error('Token missing subject')
+      err.status = 401
+      throw err
+    }
+    return payload.sub
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'Unauthorized'
+    const err = new Error(
+      /server error has occurred/i.test(msg)
+        ? 'Clerk could not verify the session. Check CLERK_SECRET_KEY and Clerk Domains for this Vercel URL.'
+        : msg,
+    )
+    err.status = 401
+    throw err
+  }
+}
+
+async function requireHomeAccess(db, userId, homeId) {
+  const snap = await db.collection('homes').doc(homeId).get()
+  if (!snap.exists) {
+    const err = new Error('Home not found')
+    err.status = 404
+    throw err
+  }
+  const data = snap.data() || {}
+  if (data.ownerId !== userId) {
+    const err = new Error('Forbidden: you do not own this home')
+    err.status = 403
+    throw err
+  }
+  return { id: snap.id, ...data }
+}
+
+async function writeActivity(db, input) {
+  await db.collection('activityLogs').add({
+    homeId: input.homeId,
+    ownerId: input.ownerId,
+    type: input.type,
+    message: input.message,
+    meta: input.meta ?? null,
+    createdAt: Date.now(),
+  })
+}
+
+function readBody(req) {
+  if (req.body == null) return {}
+  if (typeof req.body === 'string') {
+    try {
+      return JSON.parse(req.body)
+    } catch {
+      return {}
+    }
+  }
+  return req.body
+}
+
+export default async function handler(req, res) {
+  try {
+    if (!process.env.CLERK_SECRET_KEY?.trim()) {
+      return send(res, 503, {
+        error: 'Server not configured',
+        missing: ['CLERK_SECRET_KEY'],
+      })
+    }
+    if (!process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim()) {
+      return send(res, 503, {
+        error: 'Server not configured',
+        missing: ['FIREBASE_SERVICE_ACCOUNT_JSON'],
+      })
+    }
+
+    const method = (req.method || 'GET').toUpperCase()
+    const parts = getPathSegments(req)
+    const [resource, id] = parts
+    const userId = await requireUser(req)
+    const db = await getDb()
+    const body = readBody(req)
+    const q = (key) => {
+      const v = req.query?.[key]
+      return Array.isArray(v) ? v[0] : v
+    }
+
+    // /api/homes
+    if (resource === 'homes' && !id) {
+      if (method === 'GET') {
+        const snap = await db.collection('homes').where('ownerId', '==', userId).get()
+        const homes = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))
+        return send(res, 200, { homes })
+      }
+      if (method === 'POST') {
+        if (!body.name?.trim()) return send(res, 400, { error: 'name is required' })
+        const t = Date.now()
+        const doc = {
+          ownerId: userId,
+          name: String(body.name).trim(),
+          timezone: String(body.timezone || 'UTC').trim() || 'UTC',
+          locationLabel: body.locationLabel ? String(body.locationLabel).trim() : null,
+          createdAt: t,
+          updatedAt: t,
+        }
+        const ref = await db.collection('homes').add(doc)
+        await writeActivity(db, {
+          homeId: ref.id,
+          ownerId: userId,
+          type: 'home_created',
+          message: `Created home “${doc.name}”`,
+        })
+        return send(res, 201, {
+          home: { id: ref.id, ...doc, locationLabel: doc.locationLabel || undefined },
+        })
+      }
+      return send(res, 405, { error: 'Method not allowed' })
+    }
+
+    // /api/rooms?homeId=
+    if (resource === 'rooms' && !id) {
+      const homeId = q('homeId')
+      if (!homeId) return send(res, 400, { error: 'homeId is required' })
+      await requireHomeAccess(db, userId, homeId)
+      if (method === 'GET') {
+        const snap = await db.collection('rooms').where('homeId', '==', homeId).get()
+        const rooms = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => Number(a.order || 0) - Number(b.order || 0))
+        return send(res, 200, { rooms })
+      }
+      if (method === 'POST') {
+        if (!body.name?.trim()) return send(res, 400, { error: 'name is required' })
+        const t = Date.now()
+        const doc = {
+          homeId,
+          name: String(body.name).trim(),
+          order: Number(body.order || 0),
+          createdAt: t,
+          updatedAt: t,
+        }
+        const ref = await db.collection('rooms').add(doc)
+        await writeActivity(db, {
+          homeId,
+          ownerId: userId,
+          type: 'room_created',
+          message: `Added room “${doc.name}”`,
+        })
+        return send(res, 201, { room: { id: ref.id, ...doc } })
+      }
+      return send(res, 405, { error: 'Method not allowed' })
+    }
+
+    // /api/devices/:id PATCH
+    if (resource === 'devices' && id) {
+      if (method !== 'PATCH') return send(res, 405, { error: 'Method not allowed' })
+      const snap = await db.collection('devices').doc(id).get()
+      if (!snap.exists) return send(res, 404, { error: 'Device not found' })
+      const device = { id: snap.id, ...snap.data() }
+      await requireHomeAccess(db, userId, String(device.homeId))
+      const patch = body.state && typeof body.state === 'object' ? body.state : body
+      const t = Date.now()
+      const nextState = { ...(device.state || {}), ...patch }
+      await db.collection('devices').doc(id).update({
+        state: nextState,
+        updatedAt: t,
+        lastSeenAt: t,
+      })
+      await db.collection('deviceCommands').add({
+        homeId: device.homeId,
+        deviceId: id,
+        ownerId: userId,
+        mqttTopic: device.mqttTopic ?? null,
+        payload: patch,
+        status: 'pending',
+        createdAt: t,
+      })
+      await writeActivity(db, {
+        homeId: String(device.homeId),
+        ownerId: userId,
+        type: 'device_updated',
+        message: `Updated “${device.name || 'device'}”`,
+        meta: { deviceId: id, patch },
+      })
+      return send(res, 200, {
+        device: { ...device, state: nextState, updatedAt: t, lastSeenAt: t },
+      })
+    }
+
+    // /api/devices?homeId=
+    if (resource === 'devices' && !id) {
+      const homeId = q('homeId')
+      if (!homeId) return send(res, 400, { error: 'homeId is required' })
+      await requireHomeAccess(db, userId, homeId)
+      if (method === 'GET') {
+        const snap = await db.collection('devices').where('homeId', '==', homeId).get()
+        return send(res, 200, {
+          devices: snap.docs.map((d) => ({ id: d.id, ...d.data() })),
+        })
+      }
+      if (method === 'POST') {
+        if (!body.roomId || !body.name?.trim() || !body.type) {
+          return send(res, 400, { error: 'roomId, name, and type are required' })
+        }
+        const t = Date.now()
+        const mqttTopic =
+          body.mqttTopic || `homes/${homeId}/devices/${crypto.randomUUID()}`
+        const state = { power: false, brightness: 80, speed: 1, temperature: 22 }
+        const doc = {
+          homeId,
+          roomId: body.roomId,
+          name: String(body.name).trim(),
+          type: body.type,
+          status: 'online',
+          state,
+          mqttTopic,
+          lastSeenAt: t,
+          createdAt: t,
+          updatedAt: t,
+        }
+        const ref = await db.collection('devices').add(doc)
+        await writeActivity(db, {
+          homeId,
+          ownerId: userId,
+          type: 'device_created',
+          message: `Added device “${doc.name}”`,
+          meta: { deviceId: ref.id, type: doc.type },
+        })
+        return send(res, 201, { device: { id: ref.id, ...doc } })
+      }
+      return send(res, 405, { error: 'Method not allowed' })
+    }
+
+    // /api/automations/:id PATCH
+    if (resource === 'automations' && id) {
+      if (method !== 'PATCH') return send(res, 405, { error: 'Method not allowed' })
+      if (typeof body.enabled !== 'boolean') {
+        return send(res, 400, { error: 'enabled boolean is required' })
+      }
+      const snap = await db.collection('automations').doc(id).get()
+      if (!snap.exists) return send(res, 404, { error: 'Automation not found' })
+      const auto = { id: snap.id, ...snap.data() }
+      await requireHomeAccess(db, userId, String(auto.homeId))
+      const t = Date.now()
+      await db.collection('automations').doc(id).update({
+        enabled: body.enabled,
+        updatedAt: t,
+      })
+      await writeActivity(db, {
+        homeId: String(auto.homeId),
+        ownerId: userId,
+        type: 'automation_updated',
+        message: `${body.enabled ? 'Enabled' : 'Disabled'} “${auto.name || 'automation'}”`,
+        meta: { automationId: id, enabled: body.enabled },
+      })
+      return send(res, 200, {
+        automation: { ...auto, enabled: body.enabled, updatedAt: t },
+      })
+    }
+
+    // /api/automations?homeId=
+    if (resource === 'automations' && !id) {
+      const homeId = q('homeId')
+      if (!homeId) return send(res, 400, { error: 'homeId is required' })
+      await requireHomeAccess(db, userId, homeId)
+      if (method === 'GET') {
+        const snap = await db.collection('automations').where('homeId', '==', homeId).get()
+        return send(res, 200, {
+          automations: snap.docs.map((d) => ({ id: d.id, ...d.data() })),
+        })
+      }
+      return send(res, 405, { error: 'Method not allowed' })
+    }
+
+    // /api/activity?homeId=
+    if (resource === 'activity' && !id) {
+      const homeId = q('homeId')
+      if (!homeId) return send(res, 400, { error: 'homeId is required' })
+      await requireHomeAccess(db, userId, homeId)
+      if (method === 'GET') {
+        const snap = await db.collection('activityLogs').where('homeId', '==', homeId).get()
+        const activity = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((row) => row.ownerId === userId)
+          .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))
+          .slice(0, 50)
+        return send(res, 200, { activity })
+      }
+      return send(res, 405, { error: 'Method not allowed' })
+    }
+
+    return send(res, 404, { error: `Not found: /api/${parts.join('/')}` })
+  } catch (e) {
+    const status = e && e.status ? Number(e.status) : 500
+    const message = e instanceof Error ? e.message : 'API function failed'
+    console.error('[api]', message)
+    return send(res, status, {
+      error: message,
+      hint:
+        status === 401
+          ? 'Sign out/in, and confirm Clerk Domains include https://automation-nexus.vercel.app'
+          : 'Check Vercel function logs for this request.',
+    })
+  }
+}
