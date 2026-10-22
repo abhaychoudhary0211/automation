@@ -45,13 +45,31 @@ function loadServiceAccount(): ServiceAccount {
   }
 
   try {
-    const parsed = JSON.parse(raw) as ServiceAccount
+    // Vercel UI sometimes stores JSON with literal \\n sequences or wrapping quotes
+    let normalized = raw
+    if (
+      (normalized.startsWith("'") && normalized.endsWith("'")) ||
+      (normalized.startsWith('"') && normalized.endsWith('"'))
+    ) {
+      normalized = normalized.slice(1, -1)
+    }
+    const parsed = JSON.parse(normalized) as ServiceAccount & {
+      private_key?: string
+      privateKey?: string
+    }
+    // Ensure PEM newlines are real newlines for cert()
+    const key = parsed.private_key ?? parsed.privateKey
+    if (typeof key === 'string' && key.includes('\\n')) {
+      const fixed = key.replace(/\\n/g, '\n')
+      if (parsed.private_key) parsed.private_key = fixed
+      if (parsed.privateKey) parsed.privateKey = fixed
+    }
     assertServiceAccountShape(parsed)
     return parsed
   } catch (e) {
     if (e instanceof Error && e.message.startsWith('Service account JSON')) throw e
     throw new Error(
-      'FIREBASE_SERVICE_ACCOUNT_JSON must be a single-line minified JSON object (multiline .env values are not supported)',
+      'FIREBASE_SERVICE_ACCOUNT_JSON must be valid minified JSON (one line). Re-paste the service account file contents in Vercel.',
     )
   }
 }

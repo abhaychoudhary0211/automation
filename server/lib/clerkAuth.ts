@@ -34,7 +34,10 @@ export async function requireClerkUser(authHeader: string | undefined): Promise<
     }
     return { userId }
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unauthorized'
+    const raw = err instanceof Error ? err.message : 'Unauthorized'
+    const message = /server error has occurred/i.test(raw)
+      ? 'Clerk could not verify the session (check CLERK_SECRET_KEY and Clerk allowed domains for this Vercel URL)'
+      : raw
     throw Object.assign(new Error(message), { status: 401 })
   }
 }

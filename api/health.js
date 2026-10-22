@@ -1,8 +1,7 @@
 /**
- * Standalone health check — plain CommonJS, no local imports.
- * Survives Vite + "type": "module" root package quirks on Vercel.
+ * Standalone health check (ESM — matches root package.json "type": "module").
  */
-module.exports = function handler(req, res) {
+export default function handler(req, res) {
   try {
     const missing = []
     if (!process.env.CLERK_SECRET_KEY || !String(process.env.CLERK_SECRET_KEY).trim()) {

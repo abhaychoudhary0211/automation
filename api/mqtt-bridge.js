@@ -1,7 +1,5 @@
-/**
- * MQTT bridge stub — plain CommonJS. Not implemented / not claimed working.
- */
-module.exports = function handler(req, res) {
+/** MQTT bridge stub (ESM). Not implemented / not claimed working. */
+export default function handler(req, res) {
   const ready = Boolean(
     process.env.MQTT_BROKER_URL &&
       process.env.MQTT_USERNAME &&
