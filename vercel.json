@@ -4,9 +4,10 @@
     "api/homes.ts": { "includeFiles": "server/**" },
     "api/rooms.ts": { "includeFiles": "server/**" },
     "api/activity.ts": { "includeFiles": "server/**" },
-    "api/devices/**/*.ts": { "includeFiles": "server/**" },
-    "api/automations/**/*.ts": { "includeFiles": "server/**" },
-    "api/_vercel.ts": { "includeFiles": "server/**" }
+    "api/devices/index.ts": { "includeFiles": "server/**" },
+    "api/devices/[id].ts": { "includeFiles": "server/**" },
+    "api/automations/index.ts": { "includeFiles": "server/**" },
+    "api/automations/[id].ts": { "includeFiles": "server/**" }
   },
   "rewrites": [
     { "source": "/((?!api/).*)", "destination": "/index.html" }
