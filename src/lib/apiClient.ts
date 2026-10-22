@@ -100,7 +100,15 @@ export async function apiFetch<T>(
     try {
       data = JSON.parse(rawText) as unknown
     } catch {
-      data = { error: rawText.slice(0, 200) || `Request failed (${res.status})` }
+      // Vercel platform crash page is plain text: "A server error has occurred"
+      if (/FUNCTION_INVOCATION_FAILED|A server error has occurred/i.test(rawText)) {
+        data = {
+          error: 'API function crashed on Vercel (FUNCTION_INVOCATION_FAILED)',
+          hint: 'Open Vercel → Deployments → Functions → /api/homes → Logs for the real stack trace.',
+        }
+      } else {
+        data = { error: rawText.slice(0, 200) || `Request failed (${res.status})` }
+      }
     }
   }
 

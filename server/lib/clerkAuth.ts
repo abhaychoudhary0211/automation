@@ -25,8 +25,17 @@ export async function requireClerkUser(authHeader: string | undefined): Promise<
   }
 
   try {
+    const authorizedParties = [
+      process.env.CLERK_AUTHORIZED_PARTY,
+      process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
+      'https://automation-nexus.vercel.app',
+      'http://localhost:5173',
+    ].filter((v): v is string => Boolean(v))
+
     const payload = await verifyToken(token, {
       secretKey: getClerkSecret(),
+      // Protects against cookie/token reuse across unexpected origins
+      authorizedParties,
     })
     const userId = payload.sub
     if (!userId) {
