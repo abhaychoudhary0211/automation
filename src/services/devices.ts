@@ -86,9 +86,13 @@ export async function updateDeviceState(
     throw new Error('Secure API is not available')
   }
 
-  const res = await apiFetch<{ device: Device }>(`/api/devices/${encodeURIComponent(device.id)}`, {
-    method: 'PATCH',
-    json: { state: patch },
-  })
+  // Use query id — nested /api/devices/:id 404s on some Vercel+Vite setups
+  const res = await apiFetch<{ device: Device }>(
+    `/api/devices?id=${encodeURIComponent(device.id)}`,
+    {
+      method: 'PATCH',
+      json: { state: patch },
+    },
+  )
   return res.device
 }

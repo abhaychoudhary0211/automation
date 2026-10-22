@@ -235,44 +235,47 @@ export default async function handler(req, res) {
       return send(res, 405, { error: 'Method not allowed' })
     }
 
-    // /api/devices/:id PATCH
-    if (resource === 'devices' && id) {
-      if (method !== 'PATCH') return send(res, 405, { error: 'Method not allowed' })
-      const snap = await db.collection('devices').doc(id).get()
-      if (!snap.exists) return send(res, 404, { error: 'Device not found' })
-      const device = { id: snap.id, ...snap.data() }
-      await requireHomeAccess(db, userId, String(device.homeId))
-      const patch = body.state && typeof body.state === 'object' ? body.state : body
-      const t = Date.now()
-      const nextState = { ...(device.state || {}), ...patch }
-      await db.collection('devices').doc(id).update({
-        state: nextState,
-        updatedAt: t,
-        lastSeenAt: t,
-      })
-      await db.collection('deviceCommands').add({
-        homeId: device.homeId,
-        deviceId: id,
-        ownerId: userId,
-        mqttTopic: device.mqttTopic ?? null,
-        payload: patch,
-        status: 'pending',
-        createdAt: t,
-      })
-      await writeActivity(db, {
-        homeId: String(device.homeId),
-        ownerId: userId,
-        type: 'device_updated',
-        message: `Updated “${device.name || 'device'}”`,
-        meta: { deviceId: id, patch },
-      })
-      return send(res, 200, {
-        device: { ...device, state: nextState, updatedAt: t, lastSeenAt: t },
-      })
-    }
+    // /api/devices  (GET/POST ?homeId=)  and PATCH ?id=
+    if (resource === 'devices') {
+      const deviceId = id || q('id') || body.id
 
-    // /api/devices?homeId=
-    if (resource === 'devices' && !id) {
+      if (method === 'PATCH') {
+        if (!deviceId) return send(res, 400, { error: 'id is required' })
+        const snap = await db.collection('devices').doc(String(deviceId)).get()
+        if (!snap.exists) return send(res, 404, { error: 'Device not found' })
+        const device = { id: snap.id, ...snap.data() }
+        await requireHomeAccess(db, userId, String(device.homeId))
+        const patch = body.state && typeof body.state === 'object' ? body.state : body
+        const t = Date.now()
+        const nextState = { ...(device.state || {}), ...patch }
+        await db.collection('devices').doc(String(deviceId)).update({
+          state: nextState,
+          updatedAt: t,
+          lastSeenAt: t,
+        })
+        await db.collection('deviceCommands').add({
+          homeId: device.homeId,
+          deviceId: String(deviceId),
+          ownerId: userId,
+          mqttTopic: device.mqttTopic ?? null,
+          payload: patch,
+          status: 'pending',
+          createdAt: t,
+        })
+        await writeActivity(db, {
+          homeId: String(device.homeId),
+          ownerId: userId,
+          type: 'device_updated',
+          message: `Updated “${device.name || 'device'}”`,
+          meta: { deviceId: String(deviceId), patch },
+        })
+        return send(res, 200, {
+          device: { ...device, state: nextState, updatedAt: t, lastSeenAt: t },
+        })
+      }
+
+      if (id) return send(res, 405, { error: 'Method not allowed' })
+
       const homeId = q('homeId')
       if (!homeId) return send(res, 400, { error: 'homeId is required' })
       await requireHomeAccess(db, userId, homeId)
@@ -315,35 +318,38 @@ export default async function handler(req, res) {
       return send(res, 405, { error: 'Method not allowed' })
     }
 
-    // /api/automations/:id PATCH
-    if (resource === 'automations' && id) {
-      if (method !== 'PATCH') return send(res, 405, { error: 'Method not allowed' })
-      if (typeof body.enabled !== 'boolean') {
-        return send(res, 400, { error: 'enabled boolean is required' })
-      }
-      const snap = await db.collection('automations').doc(id).get()
-      if (!snap.exists) return send(res, 404, { error: 'Automation not found' })
-      const auto = { id: snap.id, ...snap.data() }
-      await requireHomeAccess(db, userId, String(auto.homeId))
-      const t = Date.now()
-      await db.collection('automations').doc(id).update({
-        enabled: body.enabled,
-        updatedAt: t,
-      })
-      await writeActivity(db, {
-        homeId: String(auto.homeId),
-        ownerId: userId,
-        type: 'automation_updated',
-        message: `${body.enabled ? 'Enabled' : 'Disabled'} “${auto.name || 'automation'}”`,
-        meta: { automationId: id, enabled: body.enabled },
-      })
-      return send(res, 200, {
-        automation: { ...auto, enabled: body.enabled, updatedAt: t },
-      })
-    }
+    // /api/automations  (GET ?homeId=)  and PATCH ?id=
+    if (resource === 'automations') {
+      const automationId = id || q('id') || body.id
 
-    // /api/automations?homeId=
-    if (resource === 'automations' && !id) {
+      if (method === 'PATCH') {
+        if (!automationId) return send(res, 400, { error: 'id is required' })
+        if (typeof body.enabled !== 'boolean') {
+          return send(res, 400, { error: 'enabled boolean is required' })
+        }
+        const snap = await db.collection('automations').doc(String(automationId)).get()
+        if (!snap.exists) return send(res, 404, { error: 'Automation not found' })
+        const auto = { id: snap.id, ...snap.data() }
+        await requireHomeAccess(db, userId, String(auto.homeId))
+        const t = Date.now()
+        await db.collection('automations').doc(String(automationId)).update({
+          enabled: body.enabled,
+          updatedAt: t,
+        })
+        await writeActivity(db, {
+          homeId: String(auto.homeId),
+          ownerId: userId,
+          type: 'automation_updated',
+          message: `${body.enabled ? 'Enabled' : 'Disabled'} “${auto.name || 'automation'}”`,
+          meta: { automationId: String(automationId), enabled: body.enabled },
+        })
+        return send(res, 200, {
+          automation: { ...auto, enabled: body.enabled, updatedAt: t },
+        })
+      }
+
+      if (id) return send(res, 405, { error: 'Method not allowed' })
+
       const homeId = q('homeId')
       if (!homeId) return send(res, 400, { error: 'homeId is required' })
       await requireHomeAccess(db, userId, homeId)

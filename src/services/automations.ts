@@ -63,7 +63,7 @@ export async function setAutomationEnabled(
   }
 
   const res = await apiFetch<{ automation: Automation }>(
-    `/api/automations/${encodeURIComponent(automationId)}`,
+    `/api/automations?id=${encodeURIComponent(automationId)}`,
     { method: 'PATCH', json: { enabled } },
   )
   return res.automation
