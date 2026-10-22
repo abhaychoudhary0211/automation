@@ -46,6 +46,17 @@ Details: [`docs/FIREBASE_CLERK.md`](docs/FIREBASE_CLERK.md)
 | `npm run dev:all` | API + Vite together |
 | `npm run build` | Production client build |
 
+## Deploy (next step)
+
+See **[`docs/DEPLOY.md`](docs/DEPLOY.md)** for Firestore rules + Vercel env vars.
+
+```bash
+npx firebase-tools login
+npm run deploy:firestore
+npx vercel login
+npx vercel
+```
+
 ## Missing configuration
 
 If `/api/health` returns `missing: ["CLERK_SECRET_KEY", ...]`, add those variables. The app will **report** gaps instead of fabricating credentials.
