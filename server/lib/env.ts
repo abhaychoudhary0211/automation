@@ -1,6 +1,13 @@
-/** Server-only env helpers. Never import this from src/. */
+/** Server-only env helpers. Never import this from src/. Never import firebase-admin here. */
 
-import { hasServiceAccountConfig } from './firebaseAdmin'
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
+
+export function hasServiceAccountConfig(): boolean {
+  const path = process.env.FIREBASE_SERVICE_ACCOUNT_PATH?.trim()
+  if (path && existsSync(resolve(process.cwd(), path))) return true
+  return Boolean(process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim())
+}
 
 export function getMissingServerEnv(): string[] {
   const missing: string[] = []

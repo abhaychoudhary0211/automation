@@ -9,7 +9,7 @@ import {
 } from 'react'
 import type { Automation, Device, Home, Room } from '@/types'
 import { useAuthUser } from '@/hooks/useAuthUser'
-import { ApiError } from '@/lib/apiClient'
+import { ApiError, formatErrorMessage } from '@/lib/apiClient'
 import { subscribeHomes } from '@/services/homes'
 import { subscribeRooms } from '@/services/rooms'
 import { subscribeDevices, updateDeviceState } from '@/services/devices'
@@ -19,7 +19,7 @@ function formatErr(e: unknown, fallback: string) {
   if (e instanceof ApiError && e.missing?.length) {
     return `Missing server configuration: ${e.missing.join(', ')}. See docs/FIREBASE_CLERK.md`
   }
-  return e instanceof Error ? e.message : fallback
+  return formatErrorMessage(e, fallback)
 }
 
 interface HomeContextValue {

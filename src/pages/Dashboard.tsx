@@ -5,6 +5,7 @@ import { useAuthUser } from '@/hooks/useAuthUser'
 import { DeviceCard } from '@/components/devices/DeviceCard'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
+import { formatErrorMessage } from '@/lib/apiClient'
 import { createHome } from '@/services/homes'
 import { createRoom } from '@/services/rooms'
 import { createDevice } from '@/services/devices'
@@ -55,10 +56,10 @@ export function Dashboard() {
       setLocation('')
       refreshDemo()
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to create home'
+      const message = formatErrorMessage(err, 'Failed to create home')
       setFormError(
         /unauthorized|token|jwt|secret/i.test(message)
-          ? `${message}. Re-paste a full CLERK_SECRET_KEY from the Clerk dashboard into .env, then restart npm run dev:all.`
+          ? `${message}. Check CLERK_SECRET_KEY in Vercel env vars, then redeploy.`
           : message,
       )
     } finally {
@@ -81,7 +82,7 @@ export function Dashboard() {
       setDeviceName('')
       refreshDemo()
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to add device')
+      setFormError(formatErrorMessage(err, 'Failed to add device'))
     } finally {
       setBusy(false)
     }

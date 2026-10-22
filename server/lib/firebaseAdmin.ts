@@ -2,17 +2,12 @@ import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { cert, getApps, initializeApp, type App, type ServiceAccount } from 'firebase-admin/app'
 import { getFirestore, type Firestore } from 'firebase-admin/firestore'
+import { hasServiceAccountConfig } from './env'
+
+export { hasServiceAccountConfig }
 
 let app: App | null = null
 let db: Firestore | null = null
-
-/** True if a service account is available via file path (local) or JSON env (Vercel). */
-export function hasServiceAccountConfig(): boolean {
-  const path = process.env.FIREBASE_SERVICE_ACCOUNT_PATH?.trim()
-  if (path && existsSync(resolve(process.cwd(), path))) return true
-  const json = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim()
-  return Boolean(json)
-}
 
 /**
  * Loads the Google service account object.
