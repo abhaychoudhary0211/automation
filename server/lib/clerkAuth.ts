@@ -1,0 +1,40 @@
+import { verifyToken } from '@clerk/backend'
+
+export type AuthUser = {
+  userId: string
+}
+
+function getClerkSecret(): string {
+  const key = process.env.CLERK_SECRET_KEY
+  if (!key) throw new Error('CLERK_SECRET_KEY is not set')
+  return key
+}
+
+/**
+ * Verifies the Clerk session JWT from Authorization: Bearer <token>.
+ * Never trusts a client-supplied user id without verification.
+ */
+export async function requireClerkUser(authHeader: string | undefined): Promise<AuthUser> {
+  if (!authHeader?.startsWith('Bearer ')) {
+    throw Object.assign(new Error('Missing or invalid Authorization header'), { status: 401 })
+  }
+
+  const token = authHeader.slice('Bearer '.length).trim()
+  if (!token) {
+    throw Object.assign(new Error('Missing bearer token'), { status: 401 })
+  }
+
+  try {
+    const payload = await verifyToken(token, {
+      secretKey: getClerkSecret(),
+    })
+    const userId = payload.sub
+    if (!userId) {
+      throw Object.assign(new Error('Token missing subject'), { status: 401 })
+    }
+    return { userId }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unauthorized'
+    throw Object.assign(new Error(message), { status: 401 })
+  }
+}
