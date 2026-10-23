@@ -6,38 +6,106 @@ export type FirmwareBrokerConfig = {
   useTls: boolean
   username: string
   password: string
+}
+
+export type ZeroCodeDevicePin = {
+  device: Device
   relayPin: number
 }
 
 export const defaultLabBroker = (): FirmwareBrokerConfig => ({
-  host: '192.168.1.8', // replace with your PC LAN IP for lab, or mqtt.domain for VPS
+  host: '192.168.1.8',
   port: 1883,
   useTls: false,
   username: 'nexus',
   password: 'nexus-dev-pass',
-  relayPin: 26,
 })
 
+export function deviceTopic(device: Device): string {
+  return device.mqttTopic?.trim() || `homes/${device.homeId}/devices/${device.id}`
+}
+
 /**
- * Generates a complete Arduino .ino for one device.
- * Only WIFI_SSID / WIFI_PASS need hand-editing after download.
+ * SinricPro-style: one ESP, many relays — Nexus MQTT instead of Sinric APP_KEY.
+ * Wi‑Fi is baked in at download time (like their Zero Code step 3).
  */
-export function generateDeviceIno(
-  device: Device,
-  broker: FirmwareBrokerConfig,
-  roomName?: string,
-): string {
-  const topic =
-    device.mqttTopic?.trim() || `homes/${device.homeId}/devices/${device.id}`
-  const safeName = sanitizeFilename(device.name)
-  const room = roomName ? ` // room: ${roomName}` : ''
+export function generateBoardIno(opts: {
+  boardLabel: string
+  pins: ZeroCodeDevicePin[]
+  broker: FirmwareBrokerConfig
+  wifiSsid: string
+  wifiPass: string
+}): string {
+  const { boardLabel, pins, broker, wifiSsid, wifiPass } = opts
+  if (!pins.length) throw new Error('Select at least one device')
+
+  const deviceBlocks = pins
+    .map((p, i) => {
+      const n = i + 1
+      const topic = deviceTopic(p.device)
+      return `// ${escapeC(p.device.name)}
+#define RELAYPIN_${n}   ${p.relayPin}
+const char* MQTT_TOPIC_${n} = "${escapeC(topic)}";
+bool powerOn_${n} = false;`
+    })
+    .join('\n\n')
+
+  const applyFns = pins
+    .map((_, i) => {
+      const n = i + 1
+      return `void publishState_${n}() {
+  StaticJsonDocument<128> doc;
+  doc["power"] = powerOn_${n};
+  char buf[128];
+  size_t len = serializeJson(doc, buf);
+  String t = String(MQTT_TOPIC_${n}) + "/state";
+  mqtt.publish(t.c_str(), buf, len);
+}
+
+void applyPower_${n}(bool on) {
+  powerOn_${n} = on;
+  digitalWrite(RELAYPIN_${n}, on ? HIGH : LOW);
+  Serial.printf("[relay ${n}] %s\\n", on ? "ON" : "OFF");
+  publishState_${n}();
+}`
+    })
+    .join('\n\n')
+
+  const onMessageBody = pins
+    .map((_, i) => {
+      const n = i + 1
+      return `  if (String(topic) == String(MQTT_TOPIC_${n}) + "/set") {
+    if (doc.containsKey("power")) applyPower_${n}(doc["power"].as<bool>());
+    return;
+  }`
+    })
+    .join('\n')
+
+  const pinModes = pins.map((_, i) => `  pinMode(RELAYPIN_${i + 1}, OUTPUT);\n  applyPower_${i + 1}(false);`).join('\n')
+
+  const subscribes = pins
+    .map((_, i) => {
+      const n = i + 1
+      return `    {
+      String setT = String(MQTT_TOPIC_${n}) + "/set";
+      String stT = String(MQTT_TOPIC_${n}) + "/status";
+      mqtt.publish(stT.c_str(), "online", true);
+      mqtt.subscribe(setT.c_str(), 1);
+      publishState_${n}();
+      Serial.printf("[mqtt] sub %s\\n", setT.c_str());
+    }`
+    })
+    .join('\n')
+
+  const lwtTopic = `${deviceTopic(pins[0].device)}/status`
 
   return `/**
- * Nexus Home — auto-generated for "${device.name}"${room}
- * Device id: ${device.id}
+ * Nexus Home — Zero Code board firmware
+ * Board: ${escapeC(boardLabel)}
+ * Devices: ${pins.map((p) => p.device.name).join(', ')}
  *
- * ONLY EDIT Wi‑Fi below. Broker + MQTT topic are already filled.
- * Flash with Arduino IDE (ESP32) + libraries: PubSubClient, ArduinoJson.
+ * Generated like SinricPro Zero Code, but uses YOUR MQTT broker (not Sinric cloud).
+ * Flash: Arduino IDE → ESP32 + PubSubClient + ArduinoJson.
  */
 
 #include <WiFi.h>
@@ -45,43 +113,23 @@ export function generateDeviceIno(
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 
-// -------- EDIT ONLY THESE TWO --------
-const char* WIFI_SSID = "YOUR_WIFI_SSID";
-const char* WIFI_PASS = "YOUR_WIFI_PASSWORD";
-// -------------------------------------
+#define WIFI_SSID   "${escapeC(wifiSsid)}"
+#define WIFI_PASS   "${escapeC(wifiPass)}"
 
-// Pre-filled by Nexus dashboard — change only if you move broker
 const bool USE_TLS = ${broker.useTls ? 'true' : 'false'};
 const char* MQTT_HOST = "${escapeC(broker.host)}";
 const uint16_t MQTT_PORT = ${broker.port};
 const char* MQTT_USER = "${escapeC(broker.username)}";
 const char* MQTT_PASS_MQTT = "${escapeC(broker.password)}";
-const char* MQTT_TOPIC = "${escapeC(topic)}";
-const int RELAY_PIN = ${broker.relayPin};
-const bool RELAY_ACTIVE_HIGH = true;
+const char* MQTT_LWT = "${escapeC(lwtTopic)}";
+
+${deviceBlocks}
 
 WiFiClient wifiClientPlain;
 WiFiClientSecure wifiClientTls;
 PubSubClient mqtt;
 
-String topicSet;
-String topicState;
-String topicStatus;
-bool powerOn = false;
-
-void applyPower(bool on) {
-  powerOn = on;
-  digitalWrite(RELAY_PIN, (on == RELAY_ACTIVE_HIGH) ? HIGH : LOW);
-  Serial.printf("[relay] power=%s\\n", on ? "ON" : "OFF");
-}
-
-void publishState() {
-  StaticJsonDocument<128> doc;
-  doc["power"] = powerOn;
-  char buf[128];
-  size_t n = serializeJson(doc, buf);
-  mqtt.publish(topicState.c_str(), buf, n);
-}
+${applyFns}
 
 void onMessage(char* topic, byte* payload, unsigned int length) {
   Serial.printf("[mqtt] %s ← ", topic);
@@ -89,21 +137,16 @@ void onMessage(char* topic, byte* payload, unsigned int length) {
   Serial.println();
   StaticJsonDocument<256> doc;
   if (deserializeJson(doc, payload, length)) return;
-  if (doc.containsKey("power")) {
-    applyPower(doc["power"].as<bool>());
-    publishState();
-  }
+${onMessageBody}
 }
 
 void ensureMqtt() {
   while (!mqtt.connected()) {
-    String clientId = String("nexus-${safeName}-") + String((uint32_t)ESP.getEfuseMac(), HEX);
-    Serial.printf("[mqtt] connecting to %s:%u...\\n", MQTT_HOST, MQTT_PORT);
-    if (mqtt.connect(clientId.c_str(), MQTT_USER, MQTT_PASS_MQTT, topicStatus.c_str(), 1, true, "offline")) {
-      mqtt.publish(topicStatus.c_str(), "online", true);
-      mqtt.subscribe(topicSet.c_str(), 1);
-      publishState();
-      Serial.printf("[mqtt] ok — %s\\n", topicSet.c_str());
+    String clientId = String("nexus-board-") + String((uint32_t)ESP.getEfuseMac(), HEX);
+    Serial.printf("[mqtt] connecting %s:%u...\\n", MQTT_HOST, MQTT_PORT);
+    if (mqtt.connect(clientId.c_str(), MQTT_USER, MQTT_PASS_MQTT, MQTT_LWT, 1, true, "offline")) {
+${subscribes}
+      Serial.println("[mqtt] ok");
     } else {
       Serial.printf("[mqtt] failed rc=%d\\n", mqtt.state());
       delay(2000);
@@ -111,19 +154,25 @@ void ensureMqtt() {
   }
 }
 
+void setupWiFi() {
+  Serial.printf("[wifi] Connecting");
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  while (WiFi.status() != WL_CONNECTED) {
+    Serial.print(".");
+    delay(250);
+  }
+  Serial.printf("\\n[wifi] IP %s\\n", WiFi.localIP().toString().c_str());
+}
+
 void setup() {
   Serial.begin(115200);
-  delay(300);
-  Serial.println("\\n[nexus] ${escapeC(device.name)} boot");
-  pinMode(RELAY_PIN, OUTPUT);
-  applyPower(false);
-  topicSet = String(MQTT_TOPIC) + "/set";
-  topicState = String(MQTT_TOPIC) + "/state";
-  topicStatus = String(MQTT_TOPIC) + "/status";
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  while (WiFi.status() != WL_CONNECTED) { delay(400); Serial.print("."); }
-  Serial.printf("\\n[wifi] %s\\n", WiFi.localIP().toString().c_str());
+  delay(200);
+  Serial.println("\\n[nexus] Zero Code board boot");
+${pinModes}
+  setupWiFi();
   if (USE_TLS) {
     wifiClientTls.setInsecure();
     mqtt.setClient(wifiClientTls);
@@ -142,6 +191,24 @@ void loop() {
 `
 }
 
+/** @deprecated single-device helper — prefer generateBoardIno */
+export function generateDeviceIno(
+  device: Device,
+  broker: FirmwareBrokerConfig,
+  roomName?: string,
+  wifiSsid = 'YOUR_WIFI_SSID',
+  wifiPass = 'YOUR_WIFI_PASSWORD',
+  relayPin = 26,
+): string {
+  return generateBoardIno({
+    boardLabel: roomName ? `${roomName} / ${device.name}` : device.name,
+    pins: [{ device, relayPin }],
+    broker,
+    wifiSsid,
+    wifiPass,
+  })
+}
+
 export function downloadIno(filename: string, contents: string) {
   const blob = new Blob([contents], { type: 'text/x-arduino' })
   const url = URL.createObjectURL(blob)
@@ -153,19 +220,23 @@ export function downloadIno(filename: string, contents: string) {
 }
 
 export function inoFilename(device: Device, room?: Room | null) {
-  const base = sanitizeFilename(
-    room ? `${room.name}_${device.name}` : device.name,
-  )
+  const base = sanitizeFilename(room ? `${room.name}_${device.name}` : device.name)
   return `nexus_${base}.ino`
 }
 
+export function boardInoFilename(label: string) {
+  return `nexus_${sanitizeFilename(label) || 'board'}.ino`
+}
+
 function sanitizeFilename(name: string) {
-  return name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_|_$/g, '')
-    .slice(0, 40) || 'device'
+  return (
+    name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '')
+      .slice(0, 40) || 'device'
+  )
 }
 
 function escapeC(value: string) {
