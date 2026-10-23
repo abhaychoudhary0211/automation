@@ -116,10 +116,6 @@ export function ZeroCodeWizard({
 
   function handleDownload() {
     setError(null)
-    if (!wifiSsid.trim()) {
-      setError('Enter Wi‑Fi name.')
-      return
-    }
     try {
       const code = generateBoardIno({
         boardLabel: roomName,
@@ -128,8 +124,8 @@ export function ZeroCodeWizard({
           relayPin: Number(pins[d.id]),
         })),
         broker,
-        wifiSsid: wifiSsid.trim(),
-        wifiPass,
+        wifiSsid: wifiSsid.trim() || 'YOUR_WIFI_SSID',
+        wifiPass: wifiPass || 'YOUR_WIFI_PASSWORD',
       })
       downloadIno(boardInoFilename(roomName), code)
       onDone?.()
@@ -272,7 +268,8 @@ export function ZeroCodeWizard({
             </label>
           </div>
           <p className="text-[11px] text-ink-400">
-            Wi‑Fi is written only into the downloaded file — not uploaded to any server.
+            Wi‑Fi is optional — leave blank and edit in the .ino later. Values are not uploaded to
+            any server.
           </p>
           <p className="rounded-xl bg-ink-50 px-3 py-2 text-xs text-ink-600">
             Broker: <code>{broker.host}:{broker.port}</code>
