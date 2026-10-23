@@ -76,17 +76,19 @@ Vercel cron (hourly in `vercel.json`) is a backup; Hobby plans may limit cron fr
 
 ## 4. Topics (from Settings)
 
-Each device has `mqttTopic`, e.g.:
+Each device has `mqttTopic` = `devices/{deviceId}` (Firestore doc id = Mosquitto username):
 
 ```text
-homes/1CU5p2GC10evD3msqbmH/devices/5e427e2b-f6e2-4ed9-9f80-ebd8bdd5c938
+devices/5e427e2b-f6e2-4ed9-9f80-ebd8bdd5c938
 ```
 
 | Direction | Topic | Payload |
 |-----------|--------|---------|
-| App → ESP32 | `{mqttTopic}/set` | `{"power":true}` |
-| ESP32 → app* | `{mqttTopic}/state` | `{"power":true}` |
+| Bridge (`nexus_bridge`) → ESP | `{mqttTopic}/set` | `{"power":true}` |
+| ESP → broker | `{mqttTopic}/state` | `{"power":true,"deviceId":"…"}` |
 | Status / LWT | `{mqttTopic}/status` | `online` / `offline` |
+
+ESP authenticates as `{deviceId}` / per-device password (ACL `devices/%u/#`). Never burn `nexus_bridge` into firmware.
 
 \*Online/offline and state feedback require the long-running worker (below), not Vercel alone.
 

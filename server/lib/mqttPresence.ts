@@ -148,8 +148,8 @@ export function startMqttWorker(): void {
   })
 
   client.on('connect', () => {
-    console.log('[mqtt-worker] connected — subscribing homes/# and devices/#')
-    client.subscribe(['homes/#', 'devices/#'], { qos: 1 }, (err) => {
+    console.log('[mqtt-worker] connected — subscribing devices/#')
+    client.subscribe('devices/#', { qos: 1 }, (err) => {
       if (err) console.error('[mqtt-worker] subscribe', err.message)
     })
     void markAllDevicesOffline()

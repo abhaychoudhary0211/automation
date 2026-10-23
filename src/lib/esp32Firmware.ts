@@ -27,20 +27,39 @@ export const ESP_CHIP_OPTIONS: { id: EspChip; label: string; ideBoard: string }[
   { id: 'esp32s3', label: 'ESP32-S3', ideBoard: 'ESP32S3 Dev Module' },
 ]
 
-/** Default = VPS Mosquitto (production). Override in Credentials if needed. */
+/** Defaults for NexusHome library / docs. Bridge env uses MQTT_USERNAME=nexus_bridge. */
 export const defaultLabBroker = (): FirmwareBrokerConfig => ({
   host: 'mqtt.iamabhay0211.site',
   port: 8883,
   useTls: true,
-  username: 'nexus',
+  username: 'nexus_bridge',
   password: 'CHANGE_ME',
 })
 
 /** @deprecated alias — same as defaultLabBroker (now VPS-first) */
 export const defaultVpsBroker = defaultLabBroker
 
+/**
+ * Commercial device id: Mosquitto username + topic segment devices/{id}.
+ * Prefer mqttTopic when already `devices/<id>`; else Firestore doc id.
+ */
+export function commercialDeviceId(device: Device): string {
+  const t = device.mqttTopic?.trim()
+  if (t?.startsWith('devices/')) {
+    const seg = t.slice('devices/'.length).split('/').filter(Boolean)[0]
+    if (seg) return seg
+  }
+  return device.id
+}
+
+/** Base topic: devices/{deviceId} — append /set|/state|/status in firmware & bridge. */
 export function deviceTopic(device: Device): string {
-  return device.mqttTopic?.trim() || `homes/${device.homeId}/devices/${device.id}`
+  const t = device.mqttTopic?.trim()
+  if (t?.startsWith('devices/')) {
+    const seg = t.slice('devices/'.length).split('/').filter(Boolean)[0]
+    if (seg) return `devices/${seg}`
+  }
+  return `devices/${device.id}`
 }
 
 export type ZeroCodeBundle = {
@@ -51,21 +70,37 @@ export type ZeroCodeBundle = {
 }
 
 /**
- * SoftAP setup portal + cloud GPIO control (APP_KEY / APP_SECRET in the .ino).
- * Broker host/port/TLS CA live in the NexusHome Arduino library (not a sketch tab).
+ * SoftAP + commercial MQTT contract (one device per ESP).
+ * Topics: devices/{DEVICE_ID}/set|state|status
+ * Auth: MQTT_USER == DEVICE_ID (Mosquitto ACL %u). Bridge uses nexus_bridge separately.
+ * Host/port/CA: NexusHome library (setCACert — never setInsecure).
  */
 export function generateZeroCodeBundle(opts: {
   boardLabel: string
   pins: ZeroCodeDevicePin[]
-  broker: FirmwareBrokerConfig
+  /** @deprecated unused for ESP auth — bridge-only */
+  broker?: FirmwareBrokerConfig
+  /** Per-device Mosquitto password (username = DEVICE_ID). Not the bridge password. */
+  deviceMqttPass: string
   apSsid: string
   apPass: string
   chip?: EspChip
 }): ZeroCodeBundle {
-  const { boardLabel, pins, broker, apSsid, apPass, chip = 'esp32' } = opts
-  if (!pins.length) throw new Error('Select at least one device')
+  const { boardLabel, pins, deviceMqttPass, apSsid, apPass, chip = 'esp32' } = opts
+  if (pins.length !== 1) {
+    throw new Error('Zero Code flashes one device per ESP (commercial ACL: devices/{deviceId}/#)')
+  }
+  const mqttPass = deviceMqttPass.trim()
+  if (!mqttPass || mqttPass === 'CHANGE_ME') {
+    throw new Error('Enter this device’s Mosquitto password (create with mosquitto_passwd -b, not -c)')
+  }
 
-  const softAp = (apSsid.trim() || 'Nexus-Setup').slice(0, 32)
+  const pin = pins[0]
+  const deviceId = commercialDeviceId(pin.device)
+  const baseTopic = deviceTopic(pin.device)
+  const relayPin = pin.relayPin
+
+  const softAp = (apSsid.trim() || `Nexus-${deviceId.slice(-6)}`).slice(0, 32)
   const softApPass = apPass.length >= 8 ? apPass : 'nexus1234'
   const isS3 = chip === 'esp32s3'
   const ideBoard = isS3 ? 'ESP32S3 Dev Module' : 'ESP32 Dev Module'
@@ -74,7 +109,6 @@ export function generateZeroCodeBundle(opts: {
 
   const serialSetup = isS3
     ? `  Serial.begin(115200);
-  // ESP32-S3 USB-CDC: enable "USB CDC On Boot" in Arduino IDE if Serial is blank
 #if defined(ARDUINO_USB_CDC_ON_BOOT) && (ARDUINO_USB_CDC_ON_BOOT == 1)
   delay(2000);
 #else
@@ -86,7 +120,6 @@ export function generateZeroCodeBundle(opts: {
   const softApStart = isS3
     ? `  WiFi.mode(WIFI_AP_STA);
   WiFi.setSleep(false);
-  // ESP32-S3: fixed channel + max 4 clients helps SoftAP stability
   WiFi.softAP(AP_SSID, AP_PASS, 1, 0, 4);
   delay(300);`
     : `  WiFi.mode(WIFI_AP_STA);
@@ -94,89 +127,23 @@ export function generateZeroCodeBundle(opts: {
   WiFi.softAP(AP_SSID, AP_PASS);
   delay(200);`
 
-  const deviceBlocks = pins
-    .map((p, i) => {
-      const n = i + 1
-      const topic = deviceTopic(p.device)
-      return `// ${escapeC(p.device.name)}
-#define SWITCH_ID_${n}    "${escapeC(topic)}"
-#define RELAYPIN_${n}     ${p.relayPin}
-bool powerOn_${n} = false;`
-    })
-    .join('\n\n')
-
-  const applyFns = pins
-    .map((_, i) => {
-      const n = i + 1
-      return `void publishState_${n}() {
-  if (!mqtt.connected()) return;
-  StaticJsonDocument<128> doc;
-  doc["power"] = powerOn_${n};
-  char buf[128];
-  size_t len = serializeJson(doc, buf);
-  String t = String(SWITCH_ID_${n}) + "/state";
-  mqtt.publish(t.c_str(), buf, len);
-}
-
-void applyPower_${n}(bool on) {
-  powerOn_${n} = on;
-  digitalWrite(RELAYPIN_${n}, on ? HIGH : LOW);
-  Serial.printf("[relay ${n}] %s\\n", on ? "ON" : "OFF");
-  publishState_${n}();
-}`
-    })
-    .join('\n\n')
-
-  const onMessageBody = pins
-    .map((_, i) => {
-      const n = i + 1
-      return `  if (String(topic) == String(SWITCH_ID_${n}) + "/set") {
-    if (doc.containsKey("power")) applyPower_${n}(doc["power"].as<bool>());
-    return;
-  }`
-    })
-    .join('\n')
-
-  const pinModes = pins
-    .map((_, i) => `  pinMode(RELAYPIN_${i + 1}, OUTPUT);\n  applyPower_${i + 1}(false);`)
-    .join('\n')
-
-  const subscribes = pins
-    .map((_, i) => {
-      const n = i + 1
-      return `    {
-      String setT = String(SWITCH_ID_${n}) + "/set";
-      mqtt.subscribe(setT.c_str(), 1);
-      publishState_${n}();
-    }`
-    })
-    .join('\n')
-
-  const lwtTopicExpr = `String(SWITCH_ID_1) + "/status"`
-
   const ino = `/**
- * Nexus Home — Zero Code (SoftAP + cloud control)
- * Room/board: ${escapeC(boardLabel)}
- * Chip: ${chipLabel}
- * Devices: ${pins.map((p) => p.device.name).join(', ')}
+ * Nexus Home — Zero Code (commercial MQTT contract)
+ * Room: ${escapeC(boardLabel)} · Chip: ${chipLabel}
+ * Device: ${escapeC(pin.device.name)} · DEVICE_ID: ${escapeC(deviceId)}
  *
- * Edit APP_KEY / APP_SECRET / SWITCH_ID / RELAYPIN below.
- * Cloud host/port/TLS: install NexusHome library once (not editable as a sketch tab).
+ * Topics: ${escapeC(baseTopic)}/set|state|status
+ * MQTT user = DEVICE_ID (ACL devices/%u/#). Bridge account is separate (nexus_bridge).
  *
  * Arduino IDE:
- *   1) Install NexusHome.zip once → Sketch → Include Library → Add .ZIP Library
- *   2) Unzip this sketch → open the folder (name must match the .ino)
- *   3) Board → ${ideBoard}
-${isS3 ? ' *   4) Tools → USB CDC On Boot → Enabled (if Serial Monitor is blank)\n' : ''} *   Libraries: NexusHome, PubSubClient, ArduinoJson
+ *   1) Install NexusHome.zip → Sketch → Include Library → Add .ZIP Library
+ *   2) Open this folder · Board → ${ideBoard}
+${isS3 ? ' *   3) Tools → USB CDC On Boot → Enabled if Serial is blank\n' : ''} *   Libraries: NexusHome, PubSubClient, ArduinoJson
  *
- * SETUP
- * 1) Flash this sketch to your ${chipLabel}.
- * 2) Phone Wi‑Fi → join "${escapeC(softAp)}" / pass "${escapeC(softApPass)}"
- * 3) Browser → http://192.168.4.1  (Nexus setup page on the ESP)
- * 4) Pick your home router SSID + password → Upload
- * 5) Phone back to home Wi‑Fi → open Nexus Home app → toggle devices
+ * Mosquitto (VPS, preserve other users — do NOT use -c):
+ *   mosquitto_passwd -b /path/to/passwd ${escapeC(deviceId)} '<same password as MQTT_PASS below>'
  *
- * Hold BOOT (GPIO0) ~3s after boot to clear saved Wi‑Fi and re-open setup.
+ * SoftAP is Wi‑Fi only. Hold BOOT ~3s to clear saved Wi‑Fi.
  */
 
 #include <Arduino.h>
@@ -189,67 +156,80 @@ ${isS3 ? ' *   4) Tools → USB CDC On Boot → Enabled (if Serial Monitor is bl
 #include <ArduinoJson.h>
 #include <NexusHome.h>
 
-// -------- YOUR KEYS (from Nexus → Credentials) --------
-#define APP_KEY           "${escapeC(broker.username)}"
-#define APP_SECRET        "${escapeC(broker.password)}"
-// ------------------------------------------------------
-
-// SoftAP (phone joins for Wi‑Fi setup only — NOT your home router, NOT cloud secrets)
+// -------- FACTORY / DEVICE (unique per ESP — matches commercial firmware) --------
+const char* DEVICE_ID = "${escapeC(deviceId)}";
+const char* MQTT_USER = "${escapeC(deviceId)}"; // must equal DEVICE_ID (ACL %u)
+const char* MQTT_PASS = "${escapeC(mqttPass)}"; // per-device Mosquitto password — not nexus_bridge
+const int RELAY_PIN = ${relayPin};
+const bool RELAY_ACTIVE_HIGH = true;
+// SoftAP (home Wi‑Fi only — never MQTT secrets on the portal)
 const char* AP_SSID = "${escapeC(softAp)}";
 const char* AP_PASS = "${escapeC(softApPass)}";
-
-${deviceBlocks}
+// ------------------------------------------------------------------------------
 
 Preferences prefs;
 WebServer server(80);
 DNSServer dnsServer;
-WiFiClient wifiClientPlain;
 WiFiClientSecure wifiClientTls;
 PubSubClient mqtt;
 
+String topicSet;
+String topicState;
+String topicStatus;
 bool portalMode = false;
+bool powerOn = false;
 String savedSsid;
 String savedPass;
 uint32_t lastStatusHbMs = 0;
+uint32_t lastMqttAttempt = 0;
 
-void startPortal(); // forward decl (used by handleSave)
-void publishOnlineAll();
+void startPortal();
 
-${applyFns}
+void applyPower(bool on) {
+  powerOn = on;
+  digitalWrite(RELAY_PIN, (on == RELAY_ACTIVE_HIGH) ? HIGH : LOW);
+  Serial.printf("[relay] %s\\n", on ? "ON" : "OFF");
+}
 
-void publishOnlineAll() {
-${pins
-  .map((_, i) => {
-    const n = i + 1
-    return `  {
-    String stT = String(SWITCH_ID_${n}) + "/status";
-    mqtt.publish(stT.c_str(), "online", true);
-  }`
-  })
-  .join('\n')}
+void publishState() {
+  if (!mqtt.connected()) return;
+  StaticJsonDocument<160> doc;
+  doc["power"] = powerOn;
+  doc["deviceId"] = DEVICE_ID;
+  char buf[160];
+  size_t n = serializeJson(doc, buf);
+  mqtt.publish(topicState.c_str(), buf, n);
+}
+
+void publishOnline() {
+  if (!mqtt.connected()) return;
+  mqtt.publish(topicStatus.c_str(), "online", true);
   lastStatusHbMs = millis();
 }
 
 void onMessage(char* topic, byte* payload, unsigned int length) {
   StaticJsonDocument<256> doc;
   if (deserializeJson(doc, payload, length)) return;
-${onMessageBody}
+  if (String(topic) != topicSet) return;
+  if (doc.containsKey("power")) {
+    applyPower(doc["power"].as<bool>());
+    publishState();
+  }
 }
 
 void ensureMqtt() {
-  while (!mqtt.connected()) {
-    uint64_t mac = ESP.getEfuseMac();
-    String clientId = String("nexus-board-") + String((uint32_t)(mac >> 16), HEX) + String((uint16_t)mac, HEX);
-    String lwt = ${lwtTopicExpr};
-    Serial.println("[nexus] connecting to cloud...");
-    if (mqtt.connect(clientId.c_str(), APP_KEY, APP_SECRET, lwt.c_str(), 1, true, "offline")) {
-${subscribes}
-      publishOnlineAll();
-      Serial.println("[nexus] cloud ok — app can control GPIOs");
-    } else {
-      Serial.printf("[nexus] cloud fail rc=%d\\n", mqtt.state());
-      delay(2500);
-    }
+  if (mqtt.connected()) return;
+  if (millis() - lastMqttAttempt < 4000UL) return;
+  lastMqttAttempt = millis();
+  String clientId = String("nexus-") + DEVICE_ID;
+  Serial.println("[mqtt] connecting (TLS CA)…");
+  if (mqtt.connect(clientId.c_str(), MQTT_USER, MQTT_PASS, topicStatus.c_str(), 1, true, "offline")) {
+    mqtt.subscribe(topicSet.c_str(), 1);
+    publishOnline();
+    publishState();
+    Serial.println("[mqtt] ok");
+  } else {
+    Serial.printf("[mqtt] fail rc=%d\\n", mqtt.state());
   }
 }
 
@@ -316,8 +296,8 @@ String buildPortalPage() {
   page += ".hint{font-size:.75rem;color:#89a;margin-top:12px}";
   page += "</style></head><body><div class=card>";
   page += "<h1>Nexus Home</h1>";
-  page += "<p>Connect this ESP32 to your internet Wi‑Fi. After Upload, join that same Wi‑Fi "
-          "on your phone and open the Nexus Home app to control devices.</p>";
+  page += "<p>Connect this device to home Wi‑Fi. MQTT credentials are not entered here.</p>";
+  page += "<p class=hint>Device ID: <b>" + htmlEscape(String(DEVICE_ID)) + "</b></p>";
   page += "<form method=POST action=/save>";
   page += "<label>Internet Wi‑Fi (SSID)</label><select name=ssid required>" + opts + "</select>";
   page += "<label>Password</label><input type=password name=pass placeholder=\\"Router password\\">";
@@ -343,8 +323,7 @@ void handleSave() {
   server.send(200, "text/html",
     "<!DOCTYPE html><html><body style=\\"font-family:system-ui;padding:2rem\\">"
     "<h1>Nexus Home</h1><p>Connecting to <b>" + htmlEscape(ssid) +
-    "</b>… LED/Serial will show status. Then join that Wi‑Fi on your phone and open Nexus Home.</p>"
-    "</body></html>");
+    "</b>… Then open the Nexus Home app.</p></body></html>");
   delay(400);
 
   prefs.begin("nexus", false);
@@ -373,8 +352,8 @@ ${softApStart}
   dnsServer.start(53, "*", ip);
   server.on("/", HTTP_GET, handleRoot);
   server.on("/save", HTTP_POST, handleSave);
-  server.on("/generate_204", handleRedirect);      // Android captive
-  server.on("/hotspot-detect.html", handleRedirect); // Apple
+  server.on("/generate_204", handleRedirect);
+  server.on("/hotspot-detect.html", handleRedirect);
   server.onNotFound(handleRedirect);
   server.begin();
 }
@@ -396,31 +375,31 @@ void clearSavedWifi() {
 }
 
 void checkBootClear() {
-  // Hold BOOT (GPIO0) low ~3s to factory-reset Wi‑Fi
   pinMode(0, INPUT_PULLUP);
   uint32_t t0 = millis();
   while (digitalRead(0) == LOW && millis() - t0 < 3500) delay(10);
-  if (millis() - t0 >= 3000) {
-    clearSavedWifi();
-  }
+  if (millis() - t0 >= 3000) clearSavedWifi();
 }
 
 void setupNexusCloud() {
-  if (NEXUS_USE_TLS) {
-    wifiClientTls.setCACert(NEXUS_ROOT_CA);
-    mqtt.setClient(wifiClientTls);
-  } else {
-    mqtt.setClient(wifiClientPlain);
-  }
+  // Always verify Let's Encrypt CA from NexusHome — never setInsecure()
+  wifiClientTls.setCACert(NEXUS_ROOT_CA);
+  mqtt.setClient(wifiClientTls);
   mqtt.setServer(NEXUS_HOST, NEXUS_PORT);
   mqtt.setCallback(onMessage);
   mqtt.setBufferSize(512);
+  mqtt.setKeepAlive(30);
 }
 
 void setup() {
 ${serialSetup}
-  Serial.println("\\n[nexus] Zero Code SoftAP boot (${chipLabel})");
-${pinModes}
+  topicSet = String("devices/") + DEVICE_ID + "/set";
+  topicState = String("devices/") + DEVICE_ID + "/state";
+  topicStatus = String("devices/") + DEVICE_ID + "/status";
+
+  Serial.printf("\\n[nexus] Zero Code boot deviceId=%s (${chipLabel})\\n", DEVICE_ID);
+  pinMode(RELAY_PIN, OUTPUT);
+  applyPower(false);
   checkBootClear();
   loadSavedWifi();
   setupNexusCloud();
@@ -443,11 +422,10 @@ void loop() {
     else startPortal();
     return;
   }
-  if (!mqtt.connected()) ensureMqtt();
+  ensureMqtt();
   mqtt.loop();
-  // Heartbeat so the dashboard marks Online only while ESP is alive (~30s)
   if (mqtt.connected() && millis() - lastStatusHbMs > 30000UL) {
-    publishOnlineAll();
+    publishOnline();
   }
 }
 `
@@ -463,7 +441,8 @@ void loop() {
 export function generateBoardIno(opts: {
   boardLabel: string
   pins: ZeroCodeDevicePin[]
-  broker: FirmwareBrokerConfig
+  broker?: FirmwareBrokerConfig
+  deviceMqttPass: string
   apSsid: string
   apPass: string
   chip?: EspChip
@@ -474,14 +453,14 @@ export function generateBoardIno(opts: {
 /** @deprecated single-device helper */
 export function generateDeviceIno(
   device: Device,
-  broker: FirmwareBrokerConfig,
+  deviceMqttPass: string,
   roomName?: string,
   relayPin = 26,
 ): string {
   return generateBoardIno({
     boardLabel: roomName ? `${roomName} / ${device.name}` : device.name,
     pins: [{ device, relayPin }],
-    broker,
+    deviceMqttPass,
     apSsid: 'Nexus-Setup',
     apPass: 'nexus1234',
   })

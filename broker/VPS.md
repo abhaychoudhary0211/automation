@@ -147,7 +147,7 @@ In `firmware/esp32_nexus_device.ino`:
 | user / pass | same as Mosquitto |
 | topic | from Settings (no `/set`) |
 
-Lab TLS: `wifiClient.setInsecure()` is OK until you pin the CA.
+Production TLS: use NexusHome / commercial firmware `setCACert` (ISRG Root X1). Do not use `setInsecure()`.
 
 ## 7. Cert renew → restart Mosquitto
 

@@ -1,39 +1,18 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Download } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import {
-  defaultLabBroker,
+  commercialDeviceId,
+  deviceTopic,
   downloadNexusHomeLibraryZip,
   downloadZeroCodeZip,
   ESP_CHIP_OPTIONS,
   generateZeroCodeBundle,
   type EspChip,
-  type FirmwareBrokerConfig,
 } from '@/lib/esp32Firmware'
 import type { Device, Room } from '@/types'
 
-const BROKER_KEY = 'nexus.firmwareBroker'
-
 type Step = 1 | 2 | 3
-
-function loadBroker(): FirmwareBrokerConfig {
-  const defaults = defaultLabBroker()
-  try {
-    const raw = localStorage.getItem(BROKER_KEY)
-    if (raw) {
-      const saved = JSON.parse(raw) as Partial<FirmwareBrokerConfig>
-      // Host/port/TLS are product defaults — never take from account UI
-      return {
-        ...defaults,
-        username: saved.username?.trim() || defaults.username,
-        password: saved.password ?? defaults.password,
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-  return defaults
-}
 
 export function ZeroCodeWizard({
   rooms,
@@ -46,99 +25,67 @@ export function ZeroCodeWizard({
   initialDeviceIds?: string[]
   onDone?: () => void
 }) {
-  const seedRoom =
-    devices.find((d) => initialDeviceIds.includes(d.id))?.roomId ?? rooms[0]?.id ?? ''
+  const seedDevice = devices.find((d) => initialDeviceIds.includes(d.id))
+  const seedRoom = seedDevice?.roomId ?? rooms[0]?.id ?? ''
 
   const [step, setStep] = useState<Step>(1)
   const [roomId, setRoomId] = useState(seedRoom)
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(initialDeviceIds))
-  const [pins, setPins] = useState<Record<string, string>>({})
-  const [broker, setBroker] = useState(loadBroker)
+  const [deviceId, setDeviceId] = useState(seedDevice?.id ?? '')
+  const [relayPin, setRelayPin] = useState('12')
+  const [deviceMqttPass, setDeviceMqttPass] = useState('')
   const [apSsid, setApSsid] = useState('Nexus-Setup')
   const [apPass, setApPass] = useState('nexus1234')
-  const [chip, setChip] = useState<EspChip>('esp32')
+  const [chip, setChip] = useState<EspChip>('esp32s3')
   const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    setBroker(loadBroker())
-  }, [])
 
   const roomDevices = useMemo(
     () => devices.filter((d) => d.roomId === roomId),
     [devices, roomId],
   )
 
-  const selectedDevices = useMemo(
-    () => roomDevices.filter((d) => selected.has(d.id)),
-    [roomDevices, selected],
-  )
-
+  const selected = roomDevices.find((d) => d.id === deviceId) ?? null
   const roomName = rooms.find((r) => r.id === roomId)?.name ?? 'Board'
-
-  function toggleDevice(id: string) {
-    setSelected((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
 
   function goGpios() {
     setError(null)
-    if (!selectedDevices.length) {
-      setError('Select at least one device for this ESP board.')
+    if (!selected) {
+      setError('Select one device for this ESP (commercial ACL: one deviceId per board).')
       return
     }
-    setPins((prev) => {
-      const next = { ...prev }
-      // Defaults: ESP32 / S3 common free GPIOs 12, 14, 27, 26, 25…
-      const defaults = [12, 14, 27, 26, 25, 33, 32, 4]
-      selectedDevices.forEach((d, i) => {
-        if (!next[d.id]) next[d.id] = String(defaults[i] ?? 12 + i)
-      })
-      return next
-    })
     setStep(2)
   }
 
   function goDownload() {
     setError(null)
-    for (const d of selectedDevices) {
-      const n = Number(pins[d.id])
-      if (!Number.isInteger(n) || n < 0 || n > 39) {
-        setError(`Set a valid Relay GPIO for “${d.name}”.`)
-        return
-      }
-    }
-    const used = new Set<number>()
-    for (const d of selectedDevices) {
-      const n = Number(pins[d.id])
-      if (used.has(n)) {
-        setError(`GPIO ${n} is used twice — each relay needs its own pin.`)
-        return
-      }
-      used.add(n)
+    const n = Number(relayPin)
+    if (!Number.isInteger(n) || n < 0 || n > 39) {
+      setError('Set a valid Relay GPIO (0–39).')
+      return
     }
     setStep(3)
   }
 
   function handleDownload() {
     setError(null)
-    const name = apSsid.trim() || 'Nexus-Setup'
+    if (!selected) {
+      setError('Select a device first.')
+      return
+    }
+    const name = apSsid.trim() || `Nexus-${commercialDeviceId(selected).slice(-6)}`
     const pass = apPass.length >= 8 ? apPass : 'nexus1234'
     if (apPass.length > 0 && apPass.length < 8) {
       setError('ESP hotspot password must be at least 8 characters (or leave blank for default).')
       return
     }
+    if (!deviceMqttPass.trim()) {
+      setError('Enter the per-device Mosquitto password (same as mosquitto_passwd for this DEVICE_ID).')
+      return
+    }
     try {
       const bundle = generateZeroCodeBundle({
         boardLabel: roomName,
-        pins: selectedDevices.map((d) => ({
-          device: d,
-          relayPin: Number(pins[d.id]),
-        })),
-        broker,
+        pins: [{ device: selected, relayPin: Number(relayPin) }],
+        deviceMqttPass: deviceMqttPass.trim(),
         apSsid: name,
         apPass: pass,
         chip,
@@ -153,17 +100,16 @@ export function ZeroCodeWizard({
   return (
     <div className="space-y-4">
       <p className="text-sm text-ink-500">
-        Install the <strong>NexusHome</strong> library once, then download your sketch. The .ino only
-        has <code className="rounded bg-ink-100 px-1">APP_KEY</code> /{' '}
-        <code className="rounded bg-ink-100 px-1">APP_SECRET</code> and pins — cloud host/port live
-        inside the library (not a sketch tab). SoftAP only asks for home Wi‑Fi.
+        One ESP ↔ one device. Topics <code className="rounded bg-ink-100 px-1">devices/{'{id}'}/…</code>,
+        MQTT user = device id. Install <strong>NexusHome</strong> once for TLS host/CA. SoftAP is
+        Wi‑Fi only.
       </p>
 
       <ol className="flex flex-wrap gap-2 text-xs font-semibold">
         {(
           [
-            [1, 'Devices'],
-            [2, 'GPIOs'],
+            [1, 'Device'],
+            [2, 'GPIO'],
             [3, 'Download'],
           ] as const
         ).map(([n, label]) => (
@@ -181,13 +127,13 @@ export function ZeroCodeWizard({
       {step === 1 && (
         <div className="space-y-3">
           <label className="block text-xs font-semibold uppercase tracking-wide text-ink-400">
-            Room (one ESP board)
+            Room
             <select
               className="mt-1 w-full rounded-xl border border-ink-200 bg-white px-3 py-2 text-sm font-normal normal-case text-ink-800"
               value={roomId}
               onChange={(e) => {
                 setRoomId(e.target.value)
-                setSelected(new Set())
+                setDeviceId('')
               }}
             >
               {rooms.map((r) => (
@@ -205,18 +151,18 @@ export function ZeroCodeWizard({
                 <li key={d.id}>
                   <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-ink-100 bg-ink-50/80 px-3 py-2 text-sm">
                     <input
-                      type="checkbox"
-                      checked={selected.has(d.id)}
-                      onChange={() => toggleDevice(d.id)}
+                      type="radio"
+                      name="zc-device"
+                      checked={deviceId === d.id}
+                      onChange={() => setDeviceId(d.id)}
                     />
                     <span className="font-semibold text-ink-800">{d.name}</span>
-                    <span className="capitalize text-ink-400">({d.type})</span>
+                    <span className="font-mono text-[11px] text-ink-400">{deviceTopic(d)}</span>
                   </label>
                 </li>
               ))}
             </ul>
           )}
-          <p className="text-xs text-ink-400">Physical buttons on ESP: none (app control only).</p>
           <div className="flex justify-end">
             <Button type="button" onClick={goGpios}>
               Next
@@ -225,31 +171,20 @@ export function ZeroCodeWizard({
         </div>
       )}
 
-      {step === 2 && (
+      {step === 2 && selected && (
         <div className="space-y-3">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="text-xs uppercase tracking-wide text-ink-400">
-                <th className="pb-2 font-semibold">Device</th>
-                <th className="pb-2 font-semibold">Relay GPIO</th>
-              </tr>
-            </thead>
-            <tbody>
-              {selectedDevices.map((d) => (
-                <tr key={d.id} className="border-t border-ink-100">
-                  <td className="py-2 font-medium text-ink-800">{d.name}</td>
-                  <td className="py-2">
-                    <input
-                      className="w-full max-w-[140px] rounded-xl border border-ink-200 px-3 py-2"
-                      placeholder="e.g. 12"
-                      value={pins[d.id] ?? ''}
-                      onChange={(e) => setPins((p) => ({ ...p, [d.id]: e.target.value }))}
-                    />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <p className="text-sm text-ink-600">
+            <span className="font-semibold">{selected.name}</span> → relay GPIO
+          </p>
+          <label className="block text-xs font-semibold uppercase tracking-wide text-ink-400">
+            Relay GPIO
+            <input
+              className="mt-1 w-full max-w-[160px] rounded-xl border border-ink-200 px-3 py-2 text-sm font-normal normal-case text-ink-800"
+              value={relayPin}
+              onChange={(e) => setRelayPin(e.target.value)}
+              placeholder="12"
+            />
+          </label>
           <div className="flex justify-between gap-2">
             <Button type="button" variant="secondary" onClick={() => setStep(1)}>
               Back
@@ -261,20 +196,17 @@ export function ZeroCodeWizard({
         </div>
       )}
 
-      {step === 3 && (
+      {step === 3 && selected && (
         <div className="space-y-3">
           <p className="rounded-xl bg-brand-50/80 px-3 py-2 text-xs leading-relaxed text-brand-900">
-            <strong>How setup works</strong>
+            <strong>DEVICE_ID</strong> ={' '}
+            <code className="rounded bg-white/80 px-1">{commercialDeviceId(selected)}</code>
             <br />
-            1. Flash ESP → it creates a hotspot (name/password below).
-            <br />
-            2. Phone joins that hotspot → browser{' '}
-            <code className="rounded bg-white/80 px-1">http://192.168.4.1</code> (Nexus setup page
-            on the ESP — phones can’t open the live website while on the hotspot).
-            <br />
-            3. Select your internet router SSID + password → <strong>Upload</strong>.
-            <br />
-            4. Phone back to home Wi‑Fi → open Nexus Home → toggle devices (MQTT → GPIO).
+            Create Mosquitto user with that exact name (
+            <code className="rounded bg-white/80 px-1">mosquitto_passwd -b</code>, not{' '}
+            <code className="rounded bg-white/80 px-1">-c</code>). Use the same password below.
+            Bridge stays <code className="rounded bg-white/80 px-1">nexus_bridge</code> on the
+            server.
           </p>
           <fieldset className="space-y-2">
             <legend className="text-xs font-semibold uppercase tracking-wide text-ink-400">
@@ -306,6 +238,17 @@ export function ZeroCodeWizard({
               ))}
             </div>
           </fieldset>
+          <label className="block text-xs font-semibold uppercase tracking-wide text-ink-400">
+            Device MQTT password
+            <input
+              type="password"
+              className="mt-1 w-full rounded-xl border border-ink-200 px-3 py-2 text-sm font-normal normal-case text-ink-800"
+              value={deviceMqttPass}
+              onChange={(e) => setDeviceMqttPass(e.target.value)}
+              placeholder="Per-device Mosquitto password"
+              autoComplete="off"
+            />
+          </label>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block text-xs font-semibold uppercase tracking-wide text-ink-400">
               ESP hotspot name (SoftAP)
@@ -329,10 +272,6 @@ export function ZeroCodeWizard({
               />
             </label>
           </div>
-          <p className="rounded-xl bg-ink-50 px-3 py-2 text-xs text-ink-600">
-            App Key from Credentials: <code>{broker.username}</code>. First time: download NexusHome
-            library → Arduino → Sketch → Include Library → Add .ZIP Library.
-          </p>
           <div className="flex flex-wrap justify-between gap-2">
             <Button type="button" variant="secondary" onClick={() => setStep(2)}>
               Back

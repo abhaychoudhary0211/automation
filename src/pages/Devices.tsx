@@ -166,7 +166,7 @@ export function Devices() {
             ) : (
               devices.map((d) => {
                 const room = rooms.find((r) => r.id === d.roomId)
-                const topic = d.mqttTopic ?? `homes/${d.homeId}/devices/${d.id}`
+                const topic = d.mqttTopic ?? `devices/${d.id}`
                 return (
                   <tr key={d.id} className="border-b border-ink-50 last:border-0">
                     <td className="px-4 py-3">

@@ -460,8 +460,8 @@ export default async function handler(req, res) {
           return send(res, 400, { error: 'roomId, name, and type are required' })
         }
         const t = Date.now()
-        const mqttTopic =
-          body.mqttTopic || `homes/${homeId}/devices/${crypto.randomUUID()}`
+        const id = crypto.randomUUID()
+        const mqttTopic = body.mqttTopic?.trim() || `devices/${id}`
         const state = { power: false, brightness: 80, speed: 1, temperature: 22 }
         const doc = {
           homeId,
@@ -475,15 +475,15 @@ export default async function handler(req, res) {
           createdAt: t,
           updatedAt: t,
         }
-        const ref = await db.collection('devices').add(doc)
+        await db.collection('devices').doc(id).set(doc)
         await writeActivity(db, {
           homeId,
           ownerId: userId,
           type: 'device_created',
           message: `Added device “${doc.name}”`,
-          meta: { deviceId: ref.id, type: doc.type },
+          meta: { deviceId: id, type: doc.type },
         })
-        return send(res, 201, { device: { id: ref.id, ...doc } })
+        return send(res, 201, { device: { id, ...doc } })
       }
       return send(res, 405, { error: 'Method not allowed' })
     }

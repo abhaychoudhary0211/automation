@@ -21,34 +21,33 @@
 #include <Preferences.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
+#include <NexusHome.h> // TLS CA when USE_TLS — never setInsecure()
 
 const char* AP_SSID = "Nexus-Setup";
 const char* AP_PASS = "nexus1234";
 
+// Lab: USE_TLS false + local broker. Prod: USE_TLS true + NexusHome host (ignore MQTT_HOST below).
 const bool USE_TLS = false;
 const char* MQTT_HOST = "192.168.1.8";
 const uint16_t MQTT_PORT = 1883;
-const char* MQTT_USER = "nexus";
-const char* MQTT_PASS_MQTT = "nexus-dev-pass";
-const char* MQTT_LWT =
-    "homes/1CU5p2GC10evD3msqbmH/devices/f5e6fbbe-c9fc-4b60-a777-af8b14e6bc73/status";
+// Must equal DEVICE_ID / Mosquitto username for ACL devices/%u/#
+const char* MQTT_USER = "CHANGE_ME_DEVICE_ID";
+const char* MQTT_PASS_MQTT = "CHANGE_ME_DEVICE_PASS";
+const char* MQTT_LWT = "devices/CHANGE_ME_DEVICE_ID/status";
 
+// NOTE: Production ACL allows only devices/{MQTT_USER}/#. Prefer Zero Code (one device per ESP).
 // Fan
 #define RELAYPIN_1 12
-const char* MQTT_TOPIC_1 =
-    "homes/1CU5p2GC10evD3msqbmH/devices/f5e6fbbe-c9fc-4b60-a777-af8b14e6bc73";
+const char* MQTT_TOPIC_1 = "devices/CHANGE_ME_DEVICE_ID";
 bool powerOn_1 = false;
 
-// Main Lights
+// Extra relays below only work if the same Mosquitto user is allowed those topics (not default ACL).
 #define RELAYPIN_2 14
-const char* MQTT_TOPIC_2 =
-    "homes/1CU5p2GC10evD3msqbmH/devices/7c22c06c-46b5-4696-82bb-b7c1cf632ab3";
+const char* MQTT_TOPIC_2 = "devices/CHANGE_ME_DEVICE_ID_2";
 bool powerOn_2 = false;
 
-// fan
 #define RELAYPIN_3 27
-const char* MQTT_TOPIC_3 =
-    "homes/1CU5p2GC10evD3msqbmH/devices/5e427e2b-f6e2-4ed9-9f80-ebd8bdd5c938";
+const char* MQTT_TOPIC_3 = "devices/CHANGE_ME_DEVICE_ID_3";
 bool powerOn_3 = false;
 
 Preferences prefs;
@@ -321,12 +320,13 @@ void checkBootClear() {
 
 void setupMqttClient() {
   if (USE_TLS) {
-    wifiClientTls.setInsecure();
+    // Install NexusHome library; never setInsecure()
+    wifiClientTls.setCACert(NEXUS_ROOT_CA);
     mqtt.setClient(wifiClientTls);
   } else {
     mqtt.setClient(wifiClientPlain);
   }
-  mqtt.setServer(MQTT_HOST, MQTT_PORT);
+  mqtt.setServer(USE_TLS ? NEXUS_HOST : MQTT_HOST, USE_TLS ? NEXUS_PORT : MQTT_PORT);
   mqtt.setCallback(onMessage);
   mqtt.setBufferSize(512);
 }

@@ -74,7 +74,11 @@ export async function createDevice(
 ) {
   await requireHomeAccess(userId, homeId)
   const t = now()
-  const mqttTopic = data.mqttTopic ?? `homes/${homeId}/devices/${randomUUID()}`
+  // Doc id == Mosquitto username == ACL %u == topic devices/{id}
+  const id = randomUUID()
+  const mqttTopic =
+    data.mqttTopic?.trim() ||
+    `devices/${id}`
   const state = { power: false, brightness: 80, speed: 1, temperature: 22 }
   const doc = {
     homeId,
@@ -89,15 +93,15 @@ export async function createDevice(
     createdAt: t,
     updatedAt: t,
   }
-  const ref = await getAdminDb().collection('devices').add(doc)
+  await getAdminDb().collection('devices').doc(id).set(doc)
   await writeActivityLog({
     homeId,
     ownerId: userId,
     type: 'device_created',
     message: `Added device “${data.name}”`,
-    meta: { deviceId: ref.id, type: data.type },
+    meta: { deviceId: id, type: data.type },
   })
-  return { id: ref.id, ...doc }
+  return { id, ...doc }
 }
 
 export async function updateDeviceState(

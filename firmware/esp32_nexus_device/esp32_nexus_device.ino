@@ -16,34 +16,33 @@
  * Production (Mosquitto on VPS):
  *   USE_TLS = true, MQTT_PORT = 8883, MQTT_HOST = mqtt.yourdomain.com
  *
- * Topics:
- *   {MQTT_TOPIC}/set     ← commands from Nexus ({"power":true})
- *   {MQTT_TOPIC}/state   ← ESP32 reports state
- *   {MQTT_TOPIC}/status  ← online / LWT offline
+ * Topics (commercial):
+ *   devices/{DEVICE_ID}/set|state|status
+ * MQTT_USER must equal DEVICE_ID (Mosquitto ACL). Bridge uses nexus_bridge on the server.
  */
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
+#include <NexusHome.h> // prod TLS CA — never setInsecure()
 
 // -------- USER CONFIG (edit these) --------
 const char* WIFI_SSID = "YOUR_WIFI_SSID";
 const char* WIFI_PASS = "YOUR_WIFI_PASSWORD";
 
-// false = lab (mqtt:// PC:1883) | true = VPS (mqtts:// :8883)
+// false = lab (mqtt:// PC:1883) | true = VPS mqtts via NexusHome host/CA
 const bool USE_TLS = false;
 
-// Lab: your Windows PC LAN IP (ipconfig → IPv4). Not 127.0.0.1.
-// Prod: mqtt.yourdomain.com
-const char* MQTT_HOST = "192.168.1.10";
-const uint16_t MQTT_PORT = 1883;  // lab 1883 / VPS 8883
+const char* MQTT_HOST = "192.168.1.10"; // lab only when USE_TLS false
+const uint16_t MQTT_PORT = 1883;
 
-const char* MQTT_USER = "nexus";
-const char* MQTT_PASS_MQTT = "nexus-dev-pass";
+const char* DEVICE_ID = "YOUR_DEVICE_ID";
+const char* MQTT_USER = "YOUR_DEVICE_ID"; // == DEVICE_ID
+const char* MQTT_PASS_MQTT = "YOUR_DEVICE_MQTT_PASS";
 
-// Paste from Nexus Settings (no /set suffix)
-const char* MQTT_TOPIC = "homes/YOUR_HOME_ID/devices/YOUR_DEVICE_UUID";
+// Base topic — no /set suffix
+const char* MQTT_TOPIC = "devices/YOUR_DEVICE_ID";
 
 const int RELAY_PIN = 26;
 const bool RELAY_ACTIVE_HIGH = true;
@@ -124,13 +123,13 @@ void setup() {
   Serial.printf("\n[wifi] ok %s\n", WiFi.localIP().toString().c_str());
 
   if (USE_TLS) {
-    wifiClientTls.setInsecure();  // lab/VPS with Let's Encrypt; pin CA later for prod hardening
+    wifiClientTls.setCACert(NEXUS_ROOT_CA);
     mqtt.setClient(wifiClientTls);
   } else {
     mqtt.setClient(wifiClientPlain);
   }
 
-  mqtt.setServer(MQTT_HOST, MQTT_PORT);
+  mqtt.setServer(USE_TLS ? NEXUS_HOST : MQTT_HOST, USE_TLS ? NEXUS_PORT : MQTT_PORT);
   mqtt.setCallback(onMessage);
   mqtt.setBufferSize(512);
 }
