@@ -5,7 +5,9 @@ export type FirmwareBrokerConfig = {
   host: string
   port: number
   useTls: boolean
+  /** Shown in sketch as APP_KEY (Sinric-style) — Mosquitto username under the hood */
   username: string
+  /** Shown in sketch as APP_SECRET — Mosquitto password under the hood */
   password: string
 }
 
@@ -38,25 +40,26 @@ export function deviceTopic(device: Device): string {
   return device.mqttTopic?.trim() || `homes/${device.homeId}/devices/${device.id}`
 }
 
+export type ZeroCodeBundle = {
+  /** Arduino sketch folder name (must match .ino basename) */
+  folderName: string
+  inoFileName: string
+  ino: string
+  configH: string
+}
+
 /**
- * SoftAP setup portal + MQTT GPIO control.
- *
- * Flow: phone joins AP_SSID → open http://192.168.4.1 → pick home Wi‑Fi → Upload
- * → ESP joins router → MQTT → Nexus dashboard toggles relays.
- *
- * Note: while on the ESP hotspot the phone has no internet, so the setup page is
- * served by the ESP (Nexus-styled). After Upload, use the real Nexus site on home Wi‑Fi.
+ * SoftAP setup portal + cloud GPIO control (Sinric-style keys in the .ino).
+ * Broker host/port/TLS CA live only in NexusConfig.h — not in the main sketch.
  */
-export function generateBoardIno(opts: {
+export function generateZeroCodeBundle(opts: {
   boardLabel: string
   pins: ZeroCodeDevicePin[]
   broker: FirmwareBrokerConfig
-  /** SoftAP the phone joins for setup (not the home router). */
   apSsid: string
   apPass: string
-  /** Hardware: classic ESP32 or ESP32-S3 */
   chip?: EspChip
-}): string {
+}): ZeroCodeBundle {
   const { boardLabel, pins, broker, apSsid, apPass, chip = 'esp32' } = opts
   if (!pins.length) throw new Error('Select at least one device')
 
@@ -65,13 +68,7 @@ export function generateBoardIno(opts: {
   const isS3 = chip === 'esp32s3'
   const ideBoard = isS3 ? 'ESP32S3 Dev Module' : 'ESP32 Dev Module'
   const chipLabel = isS3 ? 'ESP32-S3' : 'ESP32'
-  const caBlock = broker.useTls
-    ? `// Let's Encrypt ISRG Root X1 — mqtts without setInsecure()
-static const char ISRG_ROOT_X1[] PROGMEM = R"EOF(
-${String(isrgRootX1Pem).trim()}
-)EOF";
-`
-    : ''
+  const folderName = boardFolderName(boardLabel, chip)
 
   const serialSetup = isS3
     ? `  Serial.begin(115200);
@@ -100,8 +97,8 @@ ${String(isrgRootX1Pem).trim()}
       const n = i + 1
       const topic = deviceTopic(p.device)
       return `// ${escapeC(p.device.name)}
-#define RELAYPIN_${n}   ${p.relayPin}
-const char* MQTT_TOPIC_${n} = "${escapeC(topic)}";
+#define SWITCH_ID_${n}    "${escapeC(topic)}"
+#define RELAYPIN_${n}     ${p.relayPin}
 bool powerOn_${n} = false;`
     })
     .join('\n\n')
@@ -115,7 +112,7 @@ bool powerOn_${n} = false;`
   doc["power"] = powerOn_${n};
   char buf[128];
   size_t len = serializeJson(doc, buf);
-  String t = String(MQTT_TOPIC_${n}) + "/state";
+  String t = String(SWITCH_ID_${n}) + "/state";
   mqtt.publish(t.c_str(), buf, len);
 }
 
@@ -131,7 +128,7 @@ void applyPower_${n}(bool on) {
   const onMessageBody = pins
     .map((_, i) => {
       const n = i + 1
-      return `  if (String(topic) == String(MQTT_TOPIC_${n}) + "/set") {
+      return `  if (String(topic) == String(SWITCH_ID_${n}) + "/set") {
     if (doc.containsKey("power")) applyPower_${n}(doc["power"].as<bool>());
     return;
   }`
@@ -146,8 +143,8 @@ void applyPower_${n}(bool on) {
     .map((_, i) => {
       const n = i + 1
       return `    {
-      String setT = String(MQTT_TOPIC_${n}) + "/set";
-      String stT = String(MQTT_TOPIC_${n}) + "/status";
+      String setT = String(SWITCH_ID_${n}) + "/set";
+      String stT = String(SWITCH_ID_${n}) + "/status";
       mqtt.publish(stT.c_str(), "online", true);
       mqtt.subscribe(setT.c_str(), 1);
       publishState_${n}();
@@ -155,17 +152,21 @@ void applyPower_${n}(bool on) {
     })
     .join('\n')
 
-  const lwtTopic = `${deviceTopic(pins[0].device)}/status`
+  const lwtTopicExpr = `String(SWITCH_ID_1) + "/status"`
 
-  return `/**
- * Nexus Home — Zero Code (SoftAP setup + MQTT)
+  const ino = `/**
+ * Nexus Home — Zero Code (SoftAP + cloud control)
  * Room/board: ${escapeC(boardLabel)}
  * Chip: ${chipLabel}
  * Devices: ${pins.map((p) => p.device.name).join(', ')}
  *
+ * Like Sinric Pro: edit APP_KEY / APP_SECRET / SWITCH_ID / RELAYPIN below.
+ * Broker host, port, and TLS CA are in NexusConfig.h (do not put them on the SoftAP page).
+ *
  * Arduino IDE:
- *   Board → ${ideBoard}
-${isS3 ? ' *   Tools → USB CDC On Boot → Enabled (if Serial Monitor is blank)\n' : ''} *   Libraries: PubSubClient, ArduinoJson
+ *   1) Unzip → open the folder (sketch name must match the .ino)
+ *   2) Board → ${ideBoard}
+${isS3 ? ' *   3) Tools → USB CDC On Boot → Enabled (if Serial Monitor is blank)\n' : ''} *   Libraries: PubSubClient, ArduinoJson
  *
  * SETUP
  * 1) Flash this sketch to your ${chipLabel}.
@@ -177,6 +178,7 @@ ${isS3 ? ' *   Tools → USB CDC On Boot → Enabled (if Serial Monitor is blank
  * Hold BOOT (GPIO0) ~3s after boot to clear saved Wi‑Fi and re-open setup.
  */
 
+#include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <WebServer.h>
@@ -184,20 +186,17 @@ ${isS3 ? ' *   Tools → USB CDC On Boot → Enabled (if Serial Monitor is blank
 #include <Preferences.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
+#include "NexusConfig.h"
 
-// SoftAP (phone connects here for setup — NOT your home router)
+// -------- YOUR KEYS (from Nexus → Credentials) — same idea as Sinric APP_KEY / APP_SECRET --------
+#define APP_KEY           "${escapeC(broker.username)}"
+#define APP_SECRET        "${escapeC(broker.password)}"
+// -------------------------------------------------------------------------------------------------
+
+// SoftAP (phone joins for Wi‑Fi setup only — NOT your home router, NOT cloud secrets)
 const char* AP_SSID = "${escapeC(softAp)}";
 const char* AP_PASS = "${escapeC(softApPass)}";
 
-// MQTT (from Nexus Credentials)
-const bool USE_TLS = ${broker.useTls ? 'true' : 'false'};
-const char* MQTT_HOST = "${escapeC(broker.host)}";
-const uint16_t MQTT_PORT = ${broker.port};
-const char* MQTT_USER = "${escapeC(broker.username)}";
-const char* MQTT_PASS_MQTT = "${escapeC(broker.password)}";
-const char* MQTT_LWT = "${escapeC(lwtTopic)}";
-
-${caBlock}
 ${deviceBlocks}
 
 Preferences prefs;
@@ -225,12 +224,13 @@ void ensureMqtt() {
   while (!mqtt.connected()) {
     uint64_t mac = ESP.getEfuseMac();
     String clientId = String("nexus-board-") + String((uint32_t)(mac >> 16), HEX) + String((uint16_t)mac, HEX);
-    Serial.printf("[mqtt] %s:%u...\\n", MQTT_HOST, MQTT_PORT);
-    if (mqtt.connect(clientId.c_str(), MQTT_USER, MQTT_PASS_MQTT, MQTT_LWT, 1, true, "offline")) {
+    String lwt = ${lwtTopicExpr};
+    Serial.println("[nexus] connecting to cloud...");
+    if (mqtt.connect(clientId.c_str(), APP_KEY, APP_SECRET, lwt.c_str(), 1, true, "offline")) {
 ${subscribes}
-      Serial.println("[mqtt] ok — Nexus can control GPIOs");
+      Serial.println("[nexus] cloud ok — app can control GPIOs");
     } else {
-      Serial.printf("[mqtt] fail rc=%d\\n", mqtt.state());
+      Serial.printf("[nexus] cloud fail rc=%d\\n", mqtt.state());
       delay(2500);
     }
   }
@@ -388,14 +388,14 @@ void checkBootClear() {
   }
 }
 
-void setupMqttClient() {
-  if (USE_TLS) {
-    wifiClientTls.setCACert(ISRG_ROOT_X1);
+void setupNexusCloud() {
+  if (NEXUS_USE_TLS) {
+    wifiClientTls.setCACert(NEXUS_ROOT_CA);
     mqtt.setClient(wifiClientTls);
   } else {
     mqtt.setClient(wifiClientPlain);
   }
-  mqtt.setServer(MQTT_HOST, MQTT_PORT);
+  mqtt.setServer(NEXUS_HOST, NEXUS_PORT);
   mqtt.setCallback(onMessage);
   mqtt.setBufferSize(512);
 }
@@ -406,7 +406,7 @@ ${serialSetup}
 ${pinModes}
   checkBootClear();
   loadSavedWifi();
-  setupMqttClient();
+  setupNexusCloud();
 
   if (savedSsid.length() && connectHomeWifi(savedSsid, savedPass)) {
     portalMode = false;
@@ -430,6 +430,58 @@ void loop() {
   mqtt.loop();
 }
 `
+
+  const configH = generateNexusConfigH(broker)
+
+  return {
+    folderName,
+    inoFileName: `${folderName}.ino`,
+    ino,
+    configH,
+  }
+}
+
+/** Cloud endpoint file — Sinric hides this inside their SDK; we ship it beside the sketch. */
+export function generateNexusConfigH(broker: FirmwareBrokerConfig): string {
+  const ca = broker.useTls
+    ? `// Let's Encrypt ISRG Root X1 — mqtts without setInsecure()
+static const char NEXUS_ROOT_CA[] PROGMEM = R"EOF(
+${String(isrgRootX1Pem).trim()}
+)EOF";
+`
+    : `static const char NEXUS_ROOT_CA[] PROGMEM = "";
+`
+
+  return `/**
+ * NexusConfig.h — Nexus cloud endpoint (internal)
+ *
+ * Keep this file next to the .ino. You normally do not edit it.
+ * SoftAP portal never asks for these values.
+ */
+#pragma once
+
+#ifndef NEXUS_CONFIG_H
+#define NEXUS_CONFIG_H
+
+static const bool NEXUS_USE_TLS = ${broker.useTls ? 'true' : 'false'};
+static const char* NEXUS_HOST = "${escapeC(broker.host)}";
+static const uint16_t NEXUS_PORT = ${broker.port};
+
+${ca}
+#endif
+`
+}
+
+/** @deprecated — prefer generateZeroCodeBundle */
+export function generateBoardIno(opts: {
+  boardLabel: string
+  pins: ZeroCodeDevicePin[]
+  broker: FirmwareBrokerConfig
+  apSsid: string
+  apPass: string
+  chip?: EspChip
+}): string {
+  return generateZeroCodeBundle(opts).ino
 }
 
 /** @deprecated single-device helper */
@@ -449,13 +501,16 @@ export function generateDeviceIno(
 }
 
 export function downloadIno(filename: string, contents: string) {
-  const blob = new Blob([contents], { type: 'text/x-arduino' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename.endsWith('.ino') ? filename : `${filename}.ino`
-  a.click()
-  URL.revokeObjectURL(url)
+  downloadBlob(filename.endsWith('.ino') ? filename : `${filename}.ino`, contents, 'text/x-arduino')
+}
+
+export function downloadZeroCodeZip(bundle: ZeroCodeBundle) {
+  const files = [
+    { name: `${bundle.folderName}/${bundle.inoFileName}`, contents: bundle.ino },
+    { name: `${bundle.folderName}/NexusConfig.h`, contents: bundle.configH },
+  ]
+  const zip = buildStoreZip(files)
+  downloadBlob(`${bundle.folderName}.zip`, zip, 'application/zip')
 }
 
 export function inoFilename(device: Device, room?: Room | null) {
@@ -464,8 +519,12 @@ export function inoFilename(device: Device, room?: Room | null) {
 }
 
 export function boardInoFilename(label: string, chip: EspChip = 'esp32') {
+  return `${boardFolderName(label, chip)}.ino`
+}
+
+function boardFolderName(label: string, chip: EspChip = 'esp32') {
   const chipTag = chip === 'esp32s3' ? 'esp32s3' : 'esp32'
-  return `nexus_${sanitizeFilename(label) || 'board'}_${chipTag}.ino`
+  return `nexus_${sanitizeFilename(label) || 'board'}_${chipTag}`
 }
 
 function sanitizeFilename(name: string) {
@@ -481,4 +540,123 @@ function sanitizeFilename(name: string) {
 
 function escapeC(value: string) {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+}
+
+function downloadBlob(filename: string, contents: string | Uint8Array, mime: string) {
+  const blob = new Blob([contents as BlobPart], { type: mime })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+/* Minimal ZIP (STORE) so Arduino gets folder + .ino + NexusConfig.h in one download */
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256)
+  for (let i = 0; i < 256; i++) {
+    let c = i
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    t[i] = c >>> 0
+  }
+  return t
+})()
+
+function crc32(data: Uint8Array): number {
+  let c = 0xffffffff
+  for (let i = 0; i < data.length; i++) c = CRC_TABLE[(c ^ data[i]) & 0xff] ^ (c >>> 8)
+  return (c ^ 0xffffffff) >>> 0
+}
+
+function u16le(n: number) {
+  const b = new Uint8Array(2)
+  b[0] = n & 0xff
+  b[1] = (n >>> 8) & 0xff
+  return b
+}
+
+function u32le(n: number) {
+  const b = new Uint8Array(4)
+  b[0] = n & 0xff
+  b[1] = (n >>> 8) & 0xff
+  b[2] = (n >>> 16) & 0xff
+  b[3] = (n >>> 24) & 0xff
+  return b
+}
+
+function concatBytes(parts: Uint8Array[]) {
+  const len = parts.reduce((a, p) => a + p.length, 0)
+  const out = new Uint8Array(len)
+  let o = 0
+  for (const p of parts) {
+    out.set(p, o)
+    o += p.length
+  }
+  return out
+}
+
+function buildStoreZip(files: { name: string; contents: string }[]): Uint8Array {
+  const enc = new TextEncoder()
+  const locals: Uint8Array[] = []
+  const centrals: Uint8Array[] = []
+  let offset = 0
+
+  for (const f of files) {
+    const nameBytes = enc.encode(f.name)
+    const data = enc.encode(f.contents)
+    const crc = crc32(data)
+    const local = concatBytes([
+      u32le(0x04034b50),
+      u16le(20),
+      u16le(0),
+      u16le(0),
+      u16le(0),
+      u16le(0),
+      u32le(crc),
+      u32le(data.length),
+      u32le(data.length),
+      u16le(nameBytes.length),
+      u16le(0),
+      nameBytes,
+      data,
+    ])
+    const central = concatBytes([
+      u32le(0x02014b50),
+      u16le(20),
+      u16le(20),
+      u16le(0),
+      u16le(0),
+      u16le(0),
+      u16le(0),
+      u32le(crc),
+      u32le(data.length),
+      u32le(data.length),
+      u16le(nameBytes.length),
+      u16le(0),
+      u16le(0),
+      u16le(0),
+      u16le(0),
+      u32le(0),
+      u32le(offset),
+      nameBytes,
+    ])
+    locals.push(local)
+    centrals.push(central)
+    offset += local.length
+  }
+
+  const localDir = concatBytes(locals)
+  const centralDir = concatBytes(centrals)
+  const end = concatBytes([
+    u32le(0x06054b50),
+    u16le(0),
+    u16le(0),
+    u16le(files.length),
+    u16le(files.length),
+    u32le(centralDir.length),
+    u32le(localDir.length),
+    u16le(0),
+  ])
+  return concatBytes([localDir, centralDir, end])
 }

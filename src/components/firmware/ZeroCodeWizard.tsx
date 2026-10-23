@@ -2,11 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { Download } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import {
-  boardInoFilename,
   defaultLabBroker,
-  downloadIno,
+  downloadZeroCodeZip,
   ESP_CHIP_OPTIONS,
-  generateBoardIno,
+  generateZeroCodeBundle,
   type EspChip,
   type FirmwareBrokerConfig,
 } from '@/lib/esp32Firmware'
@@ -123,7 +122,7 @@ export function ZeroCodeWizard({
       return
     }
     try {
-      const code = generateBoardIno({
+      const bundle = generateZeroCodeBundle({
         boardLabel: roomName,
         pins: selectedDevices.map((d) => ({
           device: d,
@@ -134,7 +133,7 @@ export function ZeroCodeWizard({
         apPass: pass,
         chip,
       })
-      downloadIno(boardInoFilename(roomName, chip), code)
+      downloadZeroCodeZip(bundle)
       onDone?.()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Generate failed')
@@ -144,9 +143,10 @@ export function ZeroCodeWizard({
   return (
     <div className="space-y-4">
       <p className="text-sm text-ink-500">
-        Pick devices → GPIOs → set the ESP setup hotspot → download. Phone joins that hotspot,
-        opens <code className="rounded bg-ink-100 px-1">192.168.4.1</code>, picks home Wi‑Fi, then
-        Nexus app controls GPIOs over MQTT (Credentials).
+        Pick devices → GPIOs → download a zip (sketch + <code className="rounded bg-ink-100 px-1">NexusConfig.h</code>).
+        Main file uses Sinric-style <code className="rounded bg-ink-100 px-1">APP_KEY</code> /{' '}
+        <code className="rounded bg-ink-100 px-1">APP_SECRET</code> — broker host/port stay in the
+        config header. SoftAP only asks for home Wi‑Fi.
       </p>
 
       <ol className="flex flex-wrap gap-2 text-xs font-semibold">
@@ -328,7 +328,7 @@ export function ZeroCodeWizard({
               Back
             </Button>
             <Button type="button" onClick={handleDownload}>
-              <Download className="h-4 w-4" /> Download
+              <Download className="h-4 w-4" /> Download zip
             </Button>
           </div>
         </div>
