@@ -72,11 +72,6 @@ export function ZeroCodeWizard({
     })
   }
 
-  function persistBroker(next: FirmwareBrokerConfig) {
-    setBroker(next)
-    localStorage.setItem(BROKER_KEY, JSON.stringify(next))
-  }
-
   function goGpios() {
     setError(null)
     if (!selectedDevices.length) {

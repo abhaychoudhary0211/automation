@@ -385,8 +385,6 @@ export function generateDeviceIno(
   device: Device,
   broker: FirmwareBrokerConfig,
   roomName?: string,
-  wifiSsid = 'YOUR_WIFI_SSID',
-  wifiPass = 'YOUR_WIFI_PASSWORD',
   relayPin = 26,
 ): string {
   return generateBoardIno({
