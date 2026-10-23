@@ -1,0 +1,4 @@
+passwd
+certs/
+*.pem
+*.key

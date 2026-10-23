@@ -20,7 +20,7 @@ Dashboard toggle → Firestore deviceCommands (pending)
 |--------|-------------|
 | **Local Mosquitto (Docker)** | Lab test on your PC / ESP32 on same Wi‑Fi → [`broker/README.md`](../broker/README.md) |
 | **HiveMQ Cloud (free)** | Live site on Vercel talking to ESP32 at home over the internet |
-| **VPS Mosquitto** | Full control + your own TLS certs |
+| **VPS Mosquitto** | Full control + TLS — step-by-step **[broker/VPS.md](../broker/VPS.md)** |
 
 ### HiveMQ Cloud (internet)
 

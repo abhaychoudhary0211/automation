@@ -5,8 +5,8 @@ Vercel cannot host an MQTT broker. Use one of these:
 | Option | Best for |
 |--------|----------|
 | **A. Docker Mosquitto (this folder)** | Lab / ESP32 on same Wi‑Fi |
-| **B. HiveMQ / EMQX free cloud** | Phone app on the internet → home ESP32 |
-| **C. Mosquitto on a VPS** | You want full control + TLS |
+| **B. HiveMQ / EMQX free cloud** | Quick hosted broker |
+| **C. Mosquitto on a VPS** | Own broker + live Vercel site → **[VPS.md](./VPS.md)** |
 
 ## A. Local broker (Docker)
 

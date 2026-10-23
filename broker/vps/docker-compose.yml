@@ -1,0 +1,25 @@
+# Run on the VPS (Ubuntu + Docker).
+# Place Let's Encrypt files so this container can read them:
+#   sudo mkdir -p /home/$USER/nexus-broker/certs
+#   sudo cp /etc/letsencrypt/live/mqtt.YOURDOMAIN.com/fullchain.pem certs/
+#   sudo cp /etc/letsencrypt/live/mqtt.YOURDOMAIN.com/privkey.pem certs/
+#   sudo chown -R $USER:$USER certs
+#
+# Or bind-mount /etc/letsencrypt directly (adjust paths + permissions).
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: nexus-mosquitto
+    ports:
+      - '8883:8883'
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./passwd:/mosquitto/config/passwd:ro
+      - ./certs/fullchain.pem:/mosquitto/certs/fullchain.pem:ro
+      - ./certs/privkey.pem:/mosquitto/certs/privkey.pem:ro
+      - mosquitto-data:/mosquitto/data
+    restart: unless-stopped
+
+volumes:
+  mosquitto-data:
