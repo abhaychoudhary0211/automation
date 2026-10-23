@@ -1,4 +1,5 @@
 import type { Device, Room } from '@/types'
+import isrgRootX1Pem from '../../firmware/esp32_commercial/isrgrootx1.pem?raw'
 
 export type FirmwareBrokerConfig = {
   host: string
@@ -13,13 +14,17 @@ export type ZeroCodeDevicePin = {
   relayPin: number
 }
 
+/** Default = VPS Mosquitto (production). Override in Credentials if needed. */
 export const defaultLabBroker = (): FirmwareBrokerConfig => ({
-  host: '192.168.1.8',
-  port: 1883,
-  useTls: false,
+  host: 'mqtt.iamabhay0211.site',
+  port: 8883,
+  useTls: true,
   username: 'nexus',
-  password: 'nexus-dev-pass',
+  password: 'CHANGE_ME',
 })
+
+/** @deprecated alias — same as defaultLabBroker (now VPS-first) */
+export const defaultVpsBroker = defaultLabBroker
 
 export function deviceTopic(device: Device): string {
   return device.mqttTopic?.trim() || `homes/${device.homeId}/devices/${device.id}`
@@ -47,6 +52,13 @@ export function generateBoardIno(opts: {
 
   const softAp = (apSsid.trim() || 'Nexus-Setup').slice(0, 32)
   const softApPass = apPass.length >= 8 ? apPass : 'nexus1234'
+  const caBlock = broker.useTls
+    ? `// Let's Encrypt ISRG Root X1 — mqtts without setInsecure()
+static const char ISRG_ROOT_X1[] PROGMEM = R"EOF(
+${String(isrgRootX1Pem).trim()}
+)EOF";
+`
+    : ''
 
   const deviceBlocks = pins
     .map((p, i) => {
@@ -149,6 +161,7 @@ const char* MQTT_USER = "${escapeC(broker.username)}";
 const char* MQTT_PASS_MQTT = "${escapeC(broker.password)}";
 const char* MQTT_LWT = "${escapeC(lwtTopic)}";
 
+${caBlock}
 ${deviceBlocks}
 
 Preferences prefs;
@@ -345,7 +358,7 @@ void checkBootClear() {
 
 void setupMqttClient() {
   if (USE_TLS) {
-    wifiClientTls.setInsecure();
+    wifiClientTls.setCACert(ISRG_ROOT_X1);
     mqtt.setClient(wifiClientTls);
   } else {
     mqtt.setClient(wifiClientPlain);

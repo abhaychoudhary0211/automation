@@ -49,8 +49,9 @@ export function Credentials() {
       </div>
 
       <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-        Lab: host = your PC LAN IP, port 1883. Production: host = mqtt.yourdomain.com, port 8883 +
-        TLS. These values are stored in this browser only and filled into downloaded firmware.
+        Production VPS: <code>mqtt.iamabhay0211.site</code> port <code>8883</code> + TLS. Same
+        username/password as Mosquitto on the server. Stored in this browser only for Zero Code
+        downloads — also set <code>MQTT_*</code> on Vercel for the live app bridge.
       </p>
 
       <div className="max-w-xl space-y-4 rounded-2xl border border-ink-100 bg-white p-5">
@@ -61,7 +62,7 @@ export function Credentials() {
             className="w-full rounded-xl border border-ink-200 bg-ink-50 px-3 py-2.5 text-sm"
             value={broker.host}
             onChange={(e) => setBroker((b) => ({ ...b, host: e.target.value.trim() }))}
-            placeholder="192.168.1.8 or mqtt.example.com"
+            placeholder="mqtt.iamabhay0211.site"
           />
         </label>
         <label className="block space-y-1.5">

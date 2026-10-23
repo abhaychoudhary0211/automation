@@ -1,5 +1,10 @@
 /// <reference types="vite/client" />
 
+declare module '*.pem?raw' {
+  const content: string
+  export default content
+}
+
 interface ImportMetaEnv {
   readonly VITE_CLERK_PUBLISHABLE_KEY?: string
   readonly VITE_FIREBASE_API_KEY?: string
