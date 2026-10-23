@@ -5,8 +5,9 @@ import { AppShell } from '@/components/layout/AppShell'
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute'
 import { Landing } from '@/pages/Landing'
 import { Dashboard } from '@/pages/Dashboard'
-import { Automations } from '@/pages/Automations'
-import { Settings } from '@/pages/Settings'
+import { Rooms } from '@/pages/Rooms'
+import { Devices } from '@/pages/Devices'
+import { Credentials } from '@/pages/Credentials'
 
 function AppLayout() {
   return (
@@ -28,8 +29,9 @@ export default function App() {
           <Route path="/" element={<Landing />} />
           <Route path="/app" element={<AppLayout />}>
             <Route index element={<Dashboard />} />
-            <Route path="automations" element={<Automations />} />
-            <Route path="settings" element={<Settings />} />
+            <Route path="rooms" element={<Rooms />} />
+            <Route path="devices" element={<Devices />} />
+            <Route path="credentials" element={<Credentials />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

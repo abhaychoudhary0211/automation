@@ -26,8 +26,8 @@ export function deviceTopic(device: Device): string {
 }
 
 /**
- * SinricPro-style: one ESP, many relays — Nexus MQTT instead of Sinric APP_KEY.
- * Wi‑Fi is baked in at download time (like their Zero Code step 3).
+ * One ESP board, many relays. Wi‑Fi baked in at download time.
+ * Uses MQTT topics from Nexus devices (not a third-party cloud SDK).
  */
 export function generateBoardIno(opts: {
   boardLabel: string
@@ -104,7 +104,7 @@ void applyPower_${n}(bool on) {
  * Board: ${escapeC(boardLabel)}
  * Devices: ${pins.map((p) => p.device.name).join(', ')}
  *
- * Generated like SinricPro Zero Code, but uses YOUR MQTT broker (not Sinric cloud).
+ * Nexus Zero Code — MQTT broker from Credentials.
  * Flash: Arduino IDE → ESP32 + PubSubClient + ArduinoJson.
  */
 

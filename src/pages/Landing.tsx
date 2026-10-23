@@ -1,12 +1,23 @@
-import { Link } from 'react-router-dom'
-import { SignInButton, SignUpButton, SignedIn, SignedOut } from '@clerk/clerk-react'
+import { Link, Navigate } from 'react-router-dom'
+import { SignInButton, SignUpButton, SignedIn, SignedOut, useAuth } from '@clerk/clerk-react'
 import { ArrowRight, Globe2, Lock, Radio, Smartphone } from 'lucide-react'
 import { hasClerkConfig, isDemoMode } from '@/lib/config'
 import { Button } from '@/components/ui/Button'
 
 export function Landing() {
-  const clerk = hasClerkConfig()
+  if (hasClerkConfig()) return <LandingWhenClerk />
+  return <LandingContent clerk={false} />
+}
 
+/** Only mounted when ClerkProvider is active. */
+function LandingWhenClerk() {
+  const { isLoaded, isSignedIn } = useAuth()
+  if (!isLoaded) return null
+  if (isSignedIn) return <Navigate to="/app" replace />
+  return <LandingContent clerk />
+}
+
+function LandingContent({ clerk }: { clerk: boolean }) {
   return (
     <div className="relative overflow-hidden">
       <div className="pointer-events-none absolute -right-24 top-10 h-72 w-72 rounded-full bg-brand-300/30 blur-3xl" />
@@ -25,10 +36,10 @@ export function Landing() {
           {clerk ? (
             <>
               <SignedOut>
-                <SignInButton mode="modal">
+                <SignInButton mode="modal" forceRedirectUrl="/app">
                   <Button variant="ghost">Sign in</Button>
                 </SignInButton>
-                <SignUpButton mode="modal">
+                <SignUpButton mode="modal" forceRedirectUrl="/app">
                   <Button>Get started</Button>
                 </SignUpButton>
               </SignedOut>
@@ -66,12 +77,12 @@ export function Landing() {
           <div className="mt-8 flex flex-wrap gap-3">
             {clerk ? (
               <SignedOut>
-                <SignUpButton mode="modal">
+                <SignUpButton mode="modal" forceRedirectUrl="/app">
                   <Button className="px-5 py-3">
                     Create free account <ArrowRight className="h-4 w-4" />
                   </Button>
                 </SignUpButton>
-                <SignInButton mode="modal">
+                <SignInButton mode="modal" forceRedirectUrl="/app">
                   <Button variant="secondary" className="px-5 py-3">
                     Sign in with Google
                   </Button>

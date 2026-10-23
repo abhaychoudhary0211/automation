@@ -56,7 +56,14 @@ function ClerkAuthBridge({ children }: { children: ReactNode }) {
 export function AuthProvider({ children }: { children: ReactNode }) {
   if (hasClerkConfig() && clerkPublishableKey) {
     return (
-      <ClerkProvider publishableKey={clerkPublishableKey} afterSignOutUrl="/">
+      <ClerkProvider
+        publishableKey={clerkPublishableKey}
+        afterSignOutUrl="/"
+        signInFallbackRedirectUrl="/app"
+        signUpFallbackRedirectUrl="/app"
+        afterSignInUrl="/app"
+        afterSignUpUrl="/app"
+      >
         <ClerkAuthBridge>{children}</ClerkAuthBridge>
       </ClerkProvider>
     )

@@ -70,14 +70,12 @@ export function DeviceCard({ device, delay = 0 }: Props) {
       <div className="mt-4 flex items-center justify-between gap-3">
         <button
           type="button"
-          disabled={!online}
           onClick={() => void toggleDevicePower(device)}
           className={cn(
             'rounded-full px-4 py-2 text-sm font-semibold transition',
             on
               ? 'bg-ink-900 text-white hover:bg-ink-800'
               : 'bg-brand-700 text-white hover:bg-brand-800',
-            !online && 'cursor-not-allowed opacity-50',
           )}
         >
           {on ? 'Turn off' : 'Turn on'}

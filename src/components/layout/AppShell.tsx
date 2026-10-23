@@ -1,13 +1,13 @@
 import { useState, type ReactNode } from 'react'
 import { NavLink } from 'react-router-dom'
 import {
+  Cpu,
+  DoorOpen,
   Home,
+  KeyRound,
   LayoutDashboard,
   Menu,
-  Settings,
-  Sparkles,
   X,
-  Zap,
 } from 'lucide-react'
 import { SignedIn, SignedOut, SignInButton, UserButton } from '@clerk/clerk-react'
 import { cn } from '@/lib/cn'
@@ -17,8 +17,9 @@ import { useHomeContext } from '@/context/HomeContext'
 
 const nav = [
   { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/app/automations', label: 'Automations', icon: Zap },
-  { to: '/app/settings', label: 'Settings', icon: Settings },
+  { to: '/app/rooms', label: 'Rooms', icon: DoorOpen },
+  { to: '/app/devices', label: 'Devices', icon: Cpu },
+  { to: '/app/credentials', label: 'Credentials', icon: KeyRound },
 ]
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -28,10 +29,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const clerk = hasClerkConfig()
 
   return (
-    <div className="min-h-dvh lg:grid lg:grid-cols-[260px_1fr]">
+    <div className="min-h-dvh lg:grid lg:grid-cols-[240px_1fr]">
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-40 w-[260px] border-r border-ink-100 bg-white/90 p-4 backdrop-blur-xl transition-transform lg:static lg:translate-x-0',
+          'fixed inset-y-0 left-0 z-40 w-[240px] border-r border-ink-100 bg-white p-4 transition-transform lg:static lg:translate-x-0',
           open ? 'translate-x-0' : '-translate-x-full',
         )}
       >
@@ -44,7 +45,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               <p className="font-display text-sm font-bold tracking-tight text-ink-900">
                 Nexus Home
               </p>
-              <p className="text-[11px] text-ink-400">Worldwide control</p>
             </div>
           </div>
           <button
@@ -60,7 +60,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         {homes.length > 0 && (
           <label className="mb-6 block">
             <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-ink-400">
-              Active home
+              Home
             </span>
             <select
               value={activeHome?.id ?? ''}
@@ -97,17 +97,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             </NavLink>
           ))}
         </nav>
-
-        <div className="absolute bottom-4 left-4 right-4 rounded-2xl border border-brand-100 bg-brand-50/80 p-3">
-          <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-brand-800">
-            <Sparkles className="h-3.5 w-3.5" />
-            ESP32 path
-          </div>
-          <p className="text-[11px] leading-relaxed text-brand-700/80">
-            Commands queue in Firestore for a future MQTT bridge. Hardware is not linked until a
-            broker is configured — see Settings → ESP32 topics.
-          </p>
-        </div>
       </aside>
 
       {open && (
