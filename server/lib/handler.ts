@@ -138,6 +138,27 @@ export async function handleApiRequest(input: {
     }
 
     if (path === '/api/devices') {
+      // Client uses PATCH /api/devices?id=… (nested paths 404 on some hosts)
+      if (method === 'PATCH') {
+        const deviceId = q('id')
+        if (!deviceId) return fail(400, 'id is required')
+        const data = (body ?? {}) as { state?: Record<string, unknown> }
+        const payload =
+          data.state && typeof data.state === 'object'
+            ? data.state
+            : (body as Record<string, unknown>)
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          return fail(400, 'JSON body with state patch is required')
+        }
+        const { state: _drop, ...safePatch } = payload as Record<string, unknown>
+        const device = await updateDeviceState(
+          userId,
+          deviceId,
+          data.state ? data.state : safePatch,
+        )
+        return ok({ device })
+      }
+
       const homeId = q('homeId')
       if (!homeId) return fail(400, 'homeId is required')
       if (method === 'GET') return ok({ devices: await listDevices(userId, homeId) })
@@ -162,7 +183,7 @@ export async function handleApiRequest(input: {
       return fail(405, 'Method not allowed')
     }
 
-    // /api/automations?homeId=  and PATCH /api/automations/:id
+    // /api/automations?homeId=  and PATCH /api/automations/:id or ?id=
     const autoMatch = path.match(/^\/api\/automations\/([^/]+)$/)
     if (autoMatch) {
       const automationId = autoMatch[1]
@@ -176,6 +197,14 @@ export async function handleApiRequest(input: {
     }
 
     if (path === '/api/automations') {
+      if (method === 'PATCH') {
+        const automationId = q('id')
+        if (!automationId) return fail(400, 'id is required')
+        const data = (body ?? {}) as { enabled?: boolean }
+        if (typeof data.enabled !== 'boolean') return fail(400, 'enabled boolean is required')
+        const automation = await setAutomationEnabled(userId, automationId, data.enabled)
+        return ok({ automation })
+      }
       const homeId = q('homeId')
       if (!homeId) return fail(400, 'homeId is required')
       if (method === 'GET') return ok({ automations: await listAutomations(userId, homeId) })

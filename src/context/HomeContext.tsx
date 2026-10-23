@@ -101,6 +101,7 @@ export function HomeProvider({ children }: { children: ReactNode }) {
       )
       try {
         const updated = await updateDeviceState(userId, device, patch)
+        setError(null)
         if (updated) {
           setDevices((prev) => prev.map((d) => (d.id === updated.id ? updated : d)))
         }
