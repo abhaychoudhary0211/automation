@@ -224,30 +224,6 @@ export async function handleApiRequest(input: {
       return fail(405, 'Method not allowed')
     }
 
-    // Owner provisions a multi-relay board for Zero Code (Clerk JWT — not MQTT APP_KEY)
-    if (path === '/api/boards/provision' && method === 'POST') {
-      const data = (body ?? {}) as {
-        homeId?: string
-        deviceIds?: string[]
-        relayPins?: Record<string, number>
-      }
-      if (!data.homeId || !Array.isArray(data.deviceIds) || !data.deviceIds.length) {
-        return fail(400, 'homeId and deviceIds[] are required')
-      }
-      try {
-        const board = await provisionOwnerBoard(userId, {
-          homeId: data.homeId,
-          deviceIds: data.deviceIds,
-          relayPins: data.relayPins,
-        })
-        return ok({ board }, 201)
-      } catch (e) {
-        if (e instanceof HttpError) return fail(e.status, e.message)
-        console.error('[boards/provision]', e)
-        return fail(500, e instanceof Error ? e.message : 'Board provision failed')
-      }
-    }
-
     // Owner claim — QR on box → associate product with home
     if (path === '/api/devices/claim' && method === 'POST') {
       const data = (body ?? {}) as {
@@ -273,6 +249,30 @@ export async function handleApiRequest(input: {
     }
 
     if (path === '/api/devices') {
+      // Zero Code board provision — POST /api/devices?provisionBoard=1
+      if (method === 'POST' && (q('provisionBoard') === '1' || q('provisionBoard') === 'true')) {
+        const data = (body ?? {}) as {
+          homeId?: string
+          deviceIds?: string[]
+          relayPins?: Record<string, number>
+        }
+        if (!data.homeId || !Array.isArray(data.deviceIds) || !data.deviceIds.length) {
+          return fail(400, 'homeId and deviceIds[] are required')
+        }
+        try {
+          const board = await provisionOwnerBoard(userId, {
+            homeId: data.homeId,
+            deviceIds: data.deviceIds,
+            relayPins: data.relayPins,
+          })
+          return ok({ board }, 201)
+        } catch (e) {
+          if (e instanceof HttpError) return fail(e.status, e.message)
+          console.error('[boards/provision]', e)
+          return fail(500, e instanceof Error ? e.message : 'Board provision failed')
+        }
+      }
+
       // Client uses PATCH /api/devices?id=… (nested paths 404 on some hosts)
       if (method === 'PATCH') {
         const deviceId = q('id')

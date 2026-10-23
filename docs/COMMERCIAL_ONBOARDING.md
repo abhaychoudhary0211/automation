@@ -31,7 +31,7 @@ Dashboard toggle → deviceCommands → bridge → …/set → relay
 | Factory + claim API | `POST /api/factory/*`, `POST /api/devices/claim` |
 | App UI | **Devices → Claim device** (also `?claim=&secret=` from QR) |
 
-DIY **Zero Code** provisions a physical **board** (`POST /api/boards/provision`): MQTT user = `boardId`, topics `boards/{boardId}/{switchId}/…`, multi-relay OK. Platform Clerk login is never the Mosquitto password. TLS via NexusHome (`setCACert`). Do not use `setInsecure()`.
+DIY **Zero Code** provisions a physical **board** (`POST /api/devices?provisionBoard=1`): MQTT user = `boardId`, topics `boards/{boardId}/{switchId}/…`, multi-relay OK. Platform Clerk login is never the Mosquitto password. TLS via NexusHome (`setCACert`). Do not use `setInsecure()`.
 
 ## Backend / ops you must do
 

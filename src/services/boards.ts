@@ -6,8 +6,9 @@ export async function provisionBoard(input: {
   deviceIds: string[]
   relayPins?: Record<string, number>
 }): Promise<ProvisionedBoard> {
+  // Query flag — nested /api/boards/… 404s on some Vercel+Vite setups (same as devices PATCH)
   const res = await apiFetch<{ board: ProvisionedBoard & { claimSecret?: string; mosquitto?: unknown } }>(
-    '/api/boards/provision',
+    '/api/devices?provisionBoard=1',
     { method: 'POST', json: input },
   )
   const b = res.board
