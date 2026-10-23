@@ -1,143 +1,199 @@
-# Host your own MQTT broker on a VPS
+# Host Mosquitto on Ubuntu 24.04 LTS
 
-This is the recommended “own broker” path for Nexus Home on Vercel + ESP32 at home.
+Target: **Ubuntu 24.04** VPS → TLS MQTT on port **8883** → Nexus on Vercel + ESP32.
 
 ## What you need
 
-- A VPS (Ubuntu 22.04/24.04): Hetzner, DigitalOcean, Linode, Oracle free tier, etc.
-- A domain name pointed at the VPS (e.g. `mqtt.yourdomain.com`) — needed for free TLS
-- SSH access as root or a sudo user
+- Ubuntu 24.04 LTS VPS (1 vCPU / 1 GB is fine)
+- Domain A-record: `mqtt.yourdomain.com` → VPS public IP
+- SSH as a sudo user (or root)
 
-Minimum size: **1 vCPU / 512 MB–1 GB RAM** is enough for home automation.
-
-## 1. Point DNS
-
-Create an **A record**:
+## 0. DNS first
 
 ```text
 mqtt.yourdomain.com  →  YOUR_VPS_PUBLIC_IP
 ```
 
-Wait until it resolves (`nslookup mqtt.yourdomain.com`).
+Check from your PC:
 
-## 2. Install Docker on the VPS
+```powershell
+nslookup mqtt.yourdomain.com
+```
+
+## 1. SSH in and prepare the box
 
 ```bash
 ssh you@YOUR_VPS_IP
-sudo apt update && sudo apt install -y docker.io docker-compose-v2 certbot
+
+sudo apt update && sudo apt upgrade -y
+sudo apt install -y docker.io docker-compose-v2 certbot ufw curl
+sudo systemctl enable --now docker
 sudo usermod -aG docker $USER
-# log out and back in
 ```
 
-## 3. TLS certificate (Let's Encrypt)
-
-Stop anything on port 80 briefly, then:
+Log out and SSH back in so the `docker` group applies:
 
 ```bash
-sudo certbot certonly --standalone -d mqtt.yourdomain.com
+exit
+ssh you@YOUR_VPS_IP
+docker --version
+docker compose version
 ```
 
-Certs land in:
+## 2. Firewall (keep SSH, open MQTT TLS only)
+
+```bash
+sudo ufw allow OpenSSH
+sudo ufw allow 80/tcp      # only for certbot; can remove after first cert
+sudo ufw allow 8883/tcp
+sudo ufw --force enable
+sudo ufw status
+```
+
+## 3. TLS with Let's Encrypt
+
+Replace the domain. Nothing else should be bound to port 80.
+
+```bash
+export MQTT_DOMAIN=mqtt.yourdomain.com   # ← change me
+
+sudo certbot certonly --standalone -d "$MQTT_DOMAIN" --agree-tos -m you@yourdomain.com --non-interactive
+```
+
+Certs:
 
 ```text
-/etc/letsencrypt/live/mqtt.yourdomain.com/fullchain.pem
-/etc/letsencrypt/live/mqtt.yourdomain.com/privkey.pem
+/etc/letsencrypt/live/$MQTT_DOMAIN/fullchain.pem
+/etc/letsencrypt/live/$MQTT_DOMAIN/privkey.pem
 ```
 
-Renewal: `certbot renew` (timer usually installed automatically). Mosquitto must be able to **read** the certs (see compose below).
+Ubuntu’s certbot timer renews them; after renew, restart Mosquitto (see §7).
 
-## 4. Upload broker config
+## 4. Broker files on the VPS
 
-On your PC (from the project):
+From your **Windows PC** (PowerShell), upload the ready config:
 
 ```powershell
 cd C:\Users\abhay\Documents\Projects\automation\broker
 scp -r vps you@YOUR_VPS_IP:~/nexus-broker
 ```
 
-Or create the files on the VPS under `~/nexus-broker` using the contents of `broker/vps/`.
-
-On the VPS:
+On the **VPS**:
 
 ```bash
 cd ~/nexus-broker
-# Create MQTT user (change password!)
-docker run --rm -v "$PWD":/mosquitto/config eclipse-mosquitto:2 \
-  mosquitto_passwd -c -b /mosquitto/config/passwd nexus 'CHANGE_ME_STRONG_PASSWORD'
+export MQTT_DOMAIN=mqtt.yourdomain.com   # ← same as above
+export MQTT_PASS='CHANGE_ME_STRONG_PASSWORD'   # ← pick a strong password
 
-# Edit docker-compose.yml: set your domain in the cert paths if needed
+# Copy certs where Docker can mount them
+mkdir -p certs
+sudo cp "/etc/letsencrypt/live/$MQTT_DOMAIN/fullchain.pem" certs/
+sudo cp "/etc/letsencrypt/live/$MQTT_DOMAIN/privkey.pem" certs/
+sudo chown -R "$USER:$USER" certs
+chmod 644 certs/fullchain.pem
+chmod 600 certs/privkey.pem
+
+# Create MQTT user "nexus"
+docker run --rm -v "$PWD":/mosquitto/config eclipse-mosquitto:2 \
+  mosquitto_passwd -c -b /mosquitto/config/passwd nexus "$MQTT_PASS"
+
 docker compose up -d
-docker compose logs -f
+docker compose ps
+docker compose logs --tail=40
 ```
 
-## 5. Firewall
+Expect the container `nexus-mosquitto` to be **Up** and listening on **8883**.
+
+Quick local check on the VPS:
 
 ```bash
-sudo ufw allow OpenSSH
-sudo ufw allow 8883/tcp
-sudo ufw enable
-sudo ufw status
+sudo ss -tlnp | grep 8883
 ```
 
-(Do **not** open 1883 to the public internet if you only use TLS on 8883.)
+## 5. Vercel env (Nexus)
 
-## 6. Connect Nexus (Vercel)
-
-Vercel → Environment Variables:
+Vercel → Project → Settings → Environment Variables (Production):
 
 ```text
 MQTT_BROKER_URL=mqtts://mqtt.yourdomain.com:8883
 MQTT_USERNAME=nexus
-MQTT_PASSWORD=CHANGE_ME_STRONG_PASSWORD
-MQTT_BRIDGE_TOKEN=long-random-secret
+MQTT_PASSWORD=<same MQTT_PASS as above>
+MQTT_BRIDGE_TOKEN=<long random string>
 ```
 
-Redeploy the site.
-
-Check:
+Redeploy. Then open:
 
 ```text
 https://automation-nexus.vercel.app/api/mqtt-bridge
-→ configured: true
 ```
 
-Test flush:
+You want `"configured": true`.
+
+Flush pending commands:
 
 ```powershell
 curl -X POST https://automation-nexus.vercel.app/api/mqtt-bridge `
   -H "Authorization: Bearer YOUR_MQTT_BRIDGE_TOKEN"
 ```
 
-## 7. ESP32
+## 6. ESP32
 
 In `firmware/esp32_nexus_device.ino`:
 
-- `MQTT_HOST` = `mqtt.yourdomain.com`
-- `MQTT_PORT` = `8883`
-- Same username/password
-- Topic from Settings (without `/set`)
+| Setting | Value |
+|---------|--------|
+| `MQTT_HOST` | `mqtt.yourdomain.com` |
+| `MQTT_PORT` | `8883` |
+| user / pass | same as Mosquitto |
+| topic | from Settings (no `/set`) |
 
-For TLS on ESP32, start with `wifiClient.setInsecure()` (lab), then later embed the Let's Encrypt root/intermediate for production.
+Lab TLS: `wifiClient.setInsecure()` is OK until you pin the CA.
 
-## Verify checklist
+## 7. Cert renew → restart Mosquitto
 
-- [ ] `mosquitto` container healthy on VPS  
-- [ ] Port 8883 open  
+```bash
+sudo tee /etc/letsencrypt/renewal-hooks/deploy/restart-mosquitto.sh >/dev/null <<'EOF'
+#!/bin/bash
+DOMAIN_DIR=$(ls -d /etc/letsencrypt/live/*/ 2>/dev/null | head -1)
+BASE=/home/REPLACE_USER/nexus-broker
+cp "${DOMAIN_DIR}fullchain.pem" "$BASE/certs/"
+cp "${DOMAIN_DIR}privkey.pem" "$BASE/certs/"
+chown REPLACE_USER:REPLACE_USER "$BASE/certs/"*.pem
+chmod 644 "$BASE/certs/fullchain.pem"
+chmod 600 "$BASE/certs/privkey.pem"
+cd "$BASE" && docker compose restart
+EOF
+
+sudo sed -i "s/REPLACE_USER/$USER/g" /etc/letsencrypt/renewal-hooks/deploy/restart-mosquitto.sh
+sudo chmod +x /etc/letsencrypt/renewal-hooks/deploy/restart-mosquitto.sh
+```
+
+Optional dry-run:
+
+```bash
+sudo certbot renew --dry-run
+```
+
+## 8. Optional: close HTTP after first cert
+
+```bash
+sudo ufw delete allow 80/tcp
+sudo ufw status
+```
+
+## Checklist
+
+- [ ] DNS resolves to VPS  
+- [ ] `docker compose ps` shows mosquitto Up  
+- [ ] `8883` open in UFW  
 - [ ] Vercel `MQTT_*` set + redeployed  
-- [ ] Toggle device → bridge POST → command `sent`  
-- [ ] ESP32 receives `/set` and relay moves  
+- [ ] `/api/mqtt-bridge` → configured  
+- [ ] Device toggle → command `sent`  
+- [ ] ESP32 gets `/set`  
 
-## Cost (typical)
+## Security
 
-| Provider | Ballpark |
-|----------|----------|
-| Hetzner CX22 / similar | ~€4–6 / month |
-| DigitalOcean droplet | ~$4–6 / month |
-| Oracle Cloud free tier | $0 (limits / availability vary) |
-
-## Security tips
-
-- Strong MQTT password; different from SSH  
-- Only 8883 public; SSH key login only  
+- Strong MQTT password ≠ SSH password  
+- Public: **8883** (+ SSH). Not 1883.  
 - Keep `MQTT_BRIDGE_TOKEN` secret  
-- Prefer Mosquitto ACLs later so devices only see their topic prefix  
+- Later: Mosquitto ACLs per device topic  
