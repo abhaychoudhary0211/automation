@@ -10,6 +10,7 @@ import { formatErrorMessage } from '@/lib/apiClient'
 import { createHome } from '@/services/homes'
 import { createRoom } from '@/services/rooms'
 import { createDevice } from '@/services/devices'
+import { isDeviceOnline } from '@/lib/devicePresence'
 
 export function Dashboard() {
   const { userId } = useAuthUser()
@@ -20,7 +21,7 @@ export function Dashboard() {
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
 
-  const online = devices.filter((d) => d.status === 'online').length
+  const online = devices.filter((d) => isDeviceOnline(d)).length
   const offline = devices.length - online
 
   const byRoom = useMemo(() => {

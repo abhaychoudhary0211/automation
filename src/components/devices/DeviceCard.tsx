@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import type { Device } from '@/types'
 import { cn } from '@/lib/cn'
+import { isDeviceOnline } from '@/lib/devicePresence'
 import { useHomeContext } from '@/context/HomeContext'
 
 const icons = {
@@ -30,7 +31,7 @@ export function DeviceCard({ device, delay = 0 }: Props) {
   const { toggleDevicePower, patchDevice } = useHomeContext()
   const Icon = icons[device.type] ?? Power
   const on = device.state.power
-  const online = device.status === 'online'
+  const online = isDeviceOnline(device)
 
   return (
     <article

@@ -64,7 +64,20 @@ export async function createRoom(userId: string, homeId: string, name: string, o
 export async function listDevices(userId: string, homeId: string) {
   await requireHomeAccess(userId, homeId)
   const snap = await getAdminDb().collection('devices').where('homeId', '==', homeId).get()
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+  const { effectiveDeviceStatus } = await import('./devicePresence')
+  const t = now()
+  const out: Record<string, unknown>[] = []
+
+  for (const d of snap.docs) {
+    const data = d.data() as Record<string, unknown>
+    const status = effectiveDeviceStatus(data, t)
+    if (String(data.status) === 'online' && status === 'offline') {
+      // Persist so Offline sticks when ESP / mqtt-worker is down
+      void d.ref.update({ status: 'offline', updatedAt: t }).catch(() => undefined)
+    }
+    out.push({ id: d.id, ...data, status })
+  }
+  return out
 }
 
 export async function createDevice(

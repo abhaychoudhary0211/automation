@@ -451,9 +451,20 @@ export default async function handler(req, res) {
       await requireHomeAccess(db, userId, homeId)
       if (method === 'GET') {
         const snap = await db.collection('devices').where('homeId', '==', homeId).get()
-        return send(res, 200, {
-          devices: snap.docs.map((d) => ({ id: d.id, ...d.data() })),
-        })
+        const t = Date.now()
+        const STALE_MS = 90_000
+        const devices = []
+        for (const d of snap.docs) {
+          const data = d.data() || {}
+          let status = data.status === 'online' ? 'online' : 'offline'
+          const last = Number(data.lastSeenAt ?? 0)
+          if (status === 'online' && (!last || t - last > STALE_MS)) {
+            status = 'offline'
+            void d.ref.update({ status: 'offline', updatedAt: t }).catch(() => undefined)
+          }
+          devices.push({ id: d.id, ...data, status })
+        }
+        return send(res, 200, { devices })
       }
       if (method === 'POST') {
         if (!body.roomId || !body.name?.trim() || !body.type) {
