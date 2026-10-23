@@ -115,14 +115,18 @@ void applyPower_${n}(bool on) {
  * Board: ${escapeC(boardLabel)}
  * Devices: ${pins.map((p) => p.device.name).join(', ')}
  *
+ * Board: ESP32 or ESP32-S3 (Arduino IDE → ESP32S3 Dev Module for S3).
+ * Libraries: PubSubClient, ArduinoJson.
+ *
  * SETUP
- * 1) Flash this sketch (PubSubClient + ArduinoJson).
+ * 1) Flash this sketch.
  * 2) Phone Wi‑Fi → join "${escapeC(softAp)}" / pass "${escapeC(softApPass)}"
  * 3) Browser → http://192.168.4.1  (Nexus setup page on the ESP)
  * 4) Pick your home router SSID + password → Upload
  * 5) Phone back to home Wi‑Fi → open Nexus Home app → toggle devices
  *
- * Hold BOOT ~3s after boot to clear saved Wi‑Fi and re-open setup.
+ * Hold BOOT (GPIO0) ~3s after boot to clear saved Wi‑Fi and re-open setup.
+ * S3 USB Serial: Tools → USB CDC On Boot → Enabled (if Serial is blank).
  */
 
 #include <WiFi.h>
@@ -170,7 +174,8 @@ ${onMessageBody}
 
 void ensureMqtt() {
   while (!mqtt.connected()) {
-    String clientId = String("nexus-board-") + String((uint32_t)ESP.getEfuseMac(), HEX);
+    uint64_t mac = ESP.getEfuseMac();
+    String clientId = String("nexus-board-") + String((uint32_t)(mac >> 16), HEX) + String((uint16_t)mac, HEX);
     Serial.printf("[mqtt] %s:%u...\\n", MQTT_HOST, MQTT_PORT);
     if (mqtt.connect(clientId.c_str(), MQTT_USER, MQTT_PASS_MQTT, MQTT_LWT, 1, true, "offline")) {
 ${subscribes}
@@ -184,6 +189,7 @@ ${subscribes}
 
 bool connectHomeWifi(const String& ssid, const String& pass, uint32_t timeoutMs = 25000) {
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
   WiFi.disconnect(true, true);
   delay(200);
   WiFi.begin(ssid.c_str(), pass.c_str());
@@ -295,8 +301,10 @@ void handleSave() {
 void startPortal() {
   portalMode = true;
   WiFi.mode(WIFI_AP_STA);
-  WiFi.softAP(AP_SSID, AP_PASS);
-  delay(200);
+  WiFi.setSleep(false);
+  // channel 1 helps SoftAP reliability on ESP32-S3
+  WiFi.softAP(AP_SSID, AP_PASS, 1, 0, 4);
+  delay(300);
   IPAddress ip = WiFi.softAPIP();
   Serial.printf("[portal] SoftAP %s  open http://%s\\n", AP_SSID, ip.toString().c_str());
 
@@ -349,8 +357,12 @@ void setupMqttClient() {
 
 void setup() {
   Serial.begin(115200);
+#if defined(ARDUINO_USB_CDC_ON_BOOT) && (ARDUINO_USB_CDC_ON_BOOT == 1)
+  delay(2000); // ESP32-S3 USB-CDC: wait for Serial Monitor
+#else
   delay(300);
-  Serial.println("\\n[nexus] Zero Code SoftAP boot");
+#endif
+  Serial.println("\\n[nexus] Zero Code SoftAP boot (ESP32 / ESP32-S3)");
 ${pinModes}
   checkBootClear();
   loadSavedWifi();
