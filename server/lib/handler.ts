@@ -1,5 +1,5 @@
 import { requireClerkUser } from './clerkAuth'
-import { assertServerReady } from './env'
+import { assertServerReady, hasServiceAccountConfig } from './env'
 import { HttpError } from './authorize'
 import {
   createDevice,
@@ -19,7 +19,6 @@ import {
   mqttBridgeStatusBody,
   processPendingCommands,
 } from './mqttBridge'
-import { hasServiceAccountConfig } from './env'
 
 export type HandlerResult = {
   status: number
