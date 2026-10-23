@@ -25,7 +25,7 @@ const nav = [
 export function AppShell({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false)
   const { fullName, isDemo } = useAuthUser()
-  const { activeHome, homes, setActiveHomeId } = useHomeContext()
+  const { activeHome } = useHomeContext()
   const clerk = hasClerkConfig()
 
   return (
@@ -57,26 +57,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </button>
         </div>
 
-        {homes.length > 0 && (
-          <label className="mb-6 block">
-            <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-ink-400">
-              Home
-            </span>
-            <select
-              value={activeHome?.id ?? ''}
-              onChange={(e) => setActiveHomeId(e.target.value)}
-              className="w-full rounded-xl border border-ink-200 bg-ink-50 px-3 py-2.5 text-sm font-medium text-ink-800 outline-none focus:border-brand-500"
-            >
-              {homes.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-
-        <nav className="space-y-1">
+        <nav className="mb-2 space-y-1">
           {nav.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
