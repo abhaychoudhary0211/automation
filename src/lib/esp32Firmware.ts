@@ -14,6 +14,14 @@ export type ZeroCodeDevicePin = {
   relayPin: number
 }
 
+/** Chip target for Zero Code downloads */
+export type EspChip = 'esp32' | 'esp32s3'
+
+export const ESP_CHIP_OPTIONS: { id: EspChip; label: string; ideBoard: string }[] = [
+  { id: 'esp32', label: 'ESP32', ideBoard: 'ESP32 Dev Module' },
+  { id: 'esp32s3', label: 'ESP32-S3', ideBoard: 'ESP32S3 Dev Module' },
+]
+
 /** Default = VPS Mosquitto (production). Override in Credentials if needed. */
 export const defaultLabBroker = (): FirmwareBrokerConfig => ({
   host: 'mqtt.iamabhay0211.site',
@@ -46,12 +54,17 @@ export function generateBoardIno(opts: {
   /** SoftAP the phone joins for setup (not the home router). */
   apSsid: string
   apPass: string
+  /** Hardware: classic ESP32 or ESP32-S3 */
+  chip?: EspChip
 }): string {
-  const { boardLabel, pins, broker, apSsid, apPass } = opts
+  const { boardLabel, pins, broker, apSsid, apPass, chip = 'esp32' } = opts
   if (!pins.length) throw new Error('Select at least one device')
 
   const softAp = (apSsid.trim() || 'Nexus-Setup').slice(0, 32)
   const softApPass = apPass.length >= 8 ? apPass : 'nexus1234'
+  const isS3 = chip === 'esp32s3'
+  const ideBoard = isS3 ? 'ESP32S3 Dev Module' : 'ESP32 Dev Module'
+  const chipLabel = isS3 ? 'ESP32-S3' : 'ESP32'
   const caBlock = broker.useTls
     ? `// Let's Encrypt ISRG Root X1 — mqtts without setInsecure()
 static const char ISRG_ROOT_X1[] PROGMEM = R"EOF(
@@ -59,6 +72,28 @@ ${String(isrgRootX1Pem).trim()}
 )EOF";
 `
     : ''
+
+  const serialSetup = isS3
+    ? `  Serial.begin(115200);
+  // ESP32-S3 USB-CDC: enable "USB CDC On Boot" in Arduino IDE if Serial is blank
+#if defined(ARDUINO_USB_CDC_ON_BOOT) && (ARDUINO_USB_CDC_ON_BOOT == 1)
+  delay(2000);
+#else
+  delay(500);
+#endif`
+    : `  Serial.begin(115200);
+  delay(300);`
+
+  const softApStart = isS3
+    ? `  WiFi.mode(WIFI_AP_STA);
+  WiFi.setSleep(false);
+  // ESP32-S3: fixed channel + max 4 clients helps SoftAP stability
+  WiFi.softAP(AP_SSID, AP_PASS, 1, 0, 4);
+  delay(300);`
+    : `  WiFi.mode(WIFI_AP_STA);
+  WiFi.setSleep(false);
+  WiFi.softAP(AP_SSID, AP_PASS);
+  delay(200);`
 
   const deviceBlocks = pins
     .map((p, i) => {
@@ -124,21 +159,22 @@ void applyPower_${n}(bool on) {
 
   return `/**
  * Nexus Home — Zero Code (SoftAP setup + MQTT)
- * Board: ${escapeC(boardLabel)}
+ * Room/board: ${escapeC(boardLabel)}
+ * Chip: ${chipLabel}
  * Devices: ${pins.map((p) => p.device.name).join(', ')}
  *
- * Board: ESP32 or ESP32-S3 (Arduino IDE → ESP32S3 Dev Module for S3).
- * Libraries: PubSubClient, ArduinoJson.
+ * Arduino IDE:
+ *   Board → ${ideBoard}
+${isS3 ? ' *   Tools → USB CDC On Boot → Enabled (if Serial Monitor is blank)\n' : ''} *   Libraries: PubSubClient, ArduinoJson
  *
  * SETUP
- * 1) Flash this sketch.
+ * 1) Flash this sketch to your ${chipLabel}.
  * 2) Phone Wi‑Fi → join "${escapeC(softAp)}" / pass "${escapeC(softApPass)}"
  * 3) Browser → http://192.168.4.1  (Nexus setup page on the ESP)
  * 4) Pick your home router SSID + password → Upload
  * 5) Phone back to home Wi‑Fi → open Nexus Home app → toggle devices
  *
  * Hold BOOT (GPIO0) ~3s after boot to clear saved Wi‑Fi and re-open setup.
- * S3 USB Serial: Tools → USB CDC On Boot → Enabled (if Serial is blank).
  */
 
 #include <WiFi.h>
@@ -313,11 +349,7 @@ void handleSave() {
 
 void startPortal() {
   portalMode = true;
-  WiFi.mode(WIFI_AP_STA);
-  WiFi.setSleep(false);
-  // channel 1 helps SoftAP reliability on ESP32-S3
-  WiFi.softAP(AP_SSID, AP_PASS, 1, 0, 4);
-  delay(300);
+${softApStart}
   IPAddress ip = WiFi.softAPIP();
   Serial.printf("[portal] SoftAP %s  open http://%s\\n", AP_SSID, ip.toString().c_str());
 
@@ -369,13 +401,8 @@ void setupMqttClient() {
 }
 
 void setup() {
-  Serial.begin(115200);
-#if defined(ARDUINO_USB_CDC_ON_BOOT) && (ARDUINO_USB_CDC_ON_BOOT == 1)
-  delay(2000); // ESP32-S3 USB-CDC: wait for Serial Monitor
-#else
-  delay(300);
-#endif
-  Serial.println("\\n[nexus] Zero Code SoftAP boot (ESP32 / ESP32-S3)");
+${serialSetup}
+  Serial.println("\\n[nexus] Zero Code SoftAP boot (${chipLabel})");
 ${pinModes}
   checkBootClear();
   loadSavedWifi();
@@ -436,8 +463,9 @@ export function inoFilename(device: Device, room?: Room | null) {
   return `nexus_${base}.ino`
 }
 
-export function boardInoFilename(label: string) {
-  return `nexus_${sanitizeFilename(label) || 'board'}.ino`
+export function boardInoFilename(label: string, chip: EspChip = 'esp32') {
+  const chipTag = chip === 'esp32s3' ? 'esp32s3' : 'esp32'
+  return `nexus_${sanitizeFilename(label) || 'board'}_${chipTag}.ino`
 }
 
 function sanitizeFilename(name: string) {

@@ -5,7 +5,9 @@ import {
   boardInoFilename,
   defaultLabBroker,
   downloadIno,
+  ESP_CHIP_OPTIONS,
   generateBoardIno,
+  type EspChip,
   type FirmwareBrokerConfig,
 } from '@/lib/esp32Firmware'
 import type { Device, Room } from '@/types'
@@ -45,6 +47,7 @@ export function ZeroCodeWizard({
   const [broker, setBroker] = useState(loadBroker)
   const [apSsid, setApSsid] = useState('Nexus-Setup')
   const [apPass, setApPass] = useState('nexus1234')
+  const [chip, setChip] = useState<EspChip>('esp32')
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -80,8 +83,10 @@ export function ZeroCodeWizard({
     }
     setPins((prev) => {
       const next = { ...prev }
+      // Defaults: ESP32 / S3 common free GPIOs 12, 14, 27, 26, 25…
+      const defaults = [12, 14, 27, 26, 25, 33, 32, 4]
       selectedDevices.forEach((d, i) => {
-        if (!next[d.id]) next[d.id] = String(12 + i * 2)
+        if (!next[d.id]) next[d.id] = String(defaults[i] ?? 12 + i)
       })
       return next
     })
@@ -127,8 +132,9 @@ export function ZeroCodeWizard({
         broker,
         apSsid: name,
         apPass: pass,
+        chip,
       })
-      downloadIno(boardInoFilename(roomName), code)
+      downloadIno(boardInoFilename(roomName, chip), code)
       onDone?.()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Generate failed')
@@ -260,6 +266,36 @@ export function ZeroCodeWizard({
             <br />
             4. Phone back to home Wi‑Fi → open Nexus Home → toggle devices (MQTT → GPIO).
           </p>
+          <fieldset className="space-y-2">
+            <legend className="text-xs font-semibold uppercase tracking-wide text-ink-400">
+              Your board
+            </legend>
+            <div className="flex flex-wrap gap-2">
+              {ESP_CHIP_OPTIONS.map((opt) => (
+                <label
+                  key={opt.id}
+                  className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm ${
+                    chip === opt.id
+                      ? 'border-brand-600 bg-brand-50 text-brand-900'
+                      : 'border-ink-200 bg-white text-ink-700'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="esp-chip"
+                    checked={chip === opt.id}
+                    onChange={() => setChip(opt.id)}
+                  />
+                  <span>
+                    <span className="font-semibold">{opt.label}</span>
+                    <span className="mt-0.5 block text-[11px] font-normal text-ink-400">
+                      IDE: {opt.ideBoard}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block text-xs font-semibold uppercase tracking-wide text-ink-400">
               ESP hotspot name (SoftAP)
