@@ -13,6 +13,13 @@ import {
   setAutomationEnabled,
   updateDeviceState,
 } from './data'
+import {
+  assertBridgeToken,
+  isMqttConfigured,
+  mqttBridgeStatusBody,
+  processPendingCommands,
+} from './mqttBridge'
+import { hasServiceAccountConfig } from './env'
 
 export type HandlerResult = {
   status: number
@@ -40,6 +47,38 @@ export async function handleApiRequest(input: {
 }): Promise<HandlerResult> {
   const { method, path, authHeader, query, body } = input
   const ready = assertServerReady()
+
+  // MQTT bridge — no Clerk JWT (GET = status; POST = Bearer MQTT_BRIDGE_TOKEN)
+  if (path === '/api/mqtt-bridge') {
+    if (method === 'GET') return ok(mqttBridgeStatusBody())
+    if (method === 'POST') {
+      try {
+        assertBridgeToken(authHeader)
+      } catch (e) {
+        const status =
+          e instanceof Error && 'status' in e ? Number((e as { status: number }).status) : 401
+        return fail(status, e instanceof Error ? e.message : 'Unauthorized')
+      }
+      if (!isMqttConfigured()) {
+        return fail(503, 'MQTT not configured', {
+          missing: [
+            !process.env.MQTT_BROKER_URL && 'MQTT_BROKER_URL',
+            !process.env.MQTT_USERNAME && 'MQTT_USERNAME',
+            !process.env.MQTT_PASSWORD && 'MQTT_PASSWORD',
+            !hasServiceAccountConfig() && 'FIREBASE_SERVICE_ACCOUNT_PATH|JSON',
+          ].filter(Boolean),
+        })
+      }
+      try {
+        const summary = await processPendingCommands()
+        return ok({ service: 'nexus-mqtt-bridge', ok: true, ...summary })
+      } catch (e) {
+        console.error('[mqtt-bridge]', e)
+        return fail(500, e instanceof Error ? e.message : 'Bridge failed')
+      }
+    }
+    return fail(405, 'Method not allowed')
+  }
 
   if (path === '/api/health' && method === 'GET') {
     if (!ready.ok) {

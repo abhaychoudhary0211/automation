@@ -134,6 +134,10 @@ export async function updateDeviceState(
     meta: { deviceId, patch },
   })
 
+  // Best-effort: flush pending commands to local/VPS broker
+  const { kickMqttBridge } = await import('./mqttBridge')
+  kickMqttBridge()
+
   return {
     id: deviceId,
     ...device,
