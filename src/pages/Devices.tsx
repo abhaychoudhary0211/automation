@@ -253,8 +253,12 @@ export function Devices() {
         <ZeroCodeWizard
           rooms={rooms}
           devices={devices}
+          homeId={activeHome?.id ?? ''}
           initialDeviceIds={preselect}
-          onDone={() => setZeroOpen(false)}
+          onDone={() => {
+            setZeroOpen(false)
+            refreshDemo()
+          }}
         />
       </Modal>
 

@@ -17,9 +17,17 @@ function parseBrokerUrl(url: string) {
   return { host: u.hostname, port, protocol }
 }
 
-function baseTopicFromMessage(topic: string): { base: string; kind: 'status' | 'state' } | null {
+function baseTopicFromMessage(
+  topic: string,
+): { base: string; kind: 'status' | 'state'; boardStatus?: string } | null {
   if (topic.endsWith('/status')) {
-    return { base: topic.slice(0, -'/status'.length), kind: 'status' }
+    const base = topic.slice(0, -'/status'.length)
+    // boards/{boardId}/status → whole board presence
+    const parts = base.split('/')
+    if (parts.length === 2 && parts[0] === 'boards') {
+      return { base, kind: 'status', boardStatus: parts[1] }
+    }
+    return { base, kind: 'status' }
   }
   if (topic.endsWith('/state')) {
     return { base: topic.slice(0, -'/state'.length), kind: 'state' }
@@ -33,13 +41,21 @@ async function findDevicesByMqttTopic(base: string) {
   return snap.docs
 }
 
-export async function applyMqttStatus(baseTopic: string, raw: string) {
+async function findDevicesByBoardId(boardId: string) {
+  const db = getAdminDb()
+  const snap = await db.collection('devices').where('boardId', '==', boardId).get()
+  return snap.docs
+}
+
+export async function applyMqttStatus(baseTopic: string, raw: string, boardId?: string) {
   const text = raw.trim().toLowerCase()
   const online = text === 'online' || text === '1' || text === 'true'
   const offline = text === 'offline' || text === '0' || text === 'false'
   if (!online && !offline) return
 
-  const docs = await findDevicesByMqttTopic(baseTopic)
+  const docs = boardId
+    ? await findDevicesByBoardId(boardId)
+    : await findDevicesByMqttTopic(baseTopic)
   if (!docs.length) return
 
   const t = Date.now()
@@ -148,8 +164,8 @@ export function startMqttWorker(): void {
   })
 
   client.on('connect', () => {
-    console.log('[mqtt-worker] connected — subscribing devices/#')
-    client.subscribe('devices/#', { qos: 1 }, (err) => {
+    console.log('[mqtt-worker] connected — subscribing boards/# and devices/#')
+    client.subscribe(['boards/#', 'devices/#'], { qos: 1 }, (err) => {
       if (err) console.error('[mqtt-worker] subscribe', err.message)
     })
     void markAllDevicesOffline()
@@ -165,8 +181,9 @@ export function startMqttWorker(): void {
     const raw = payload.toString('utf8')
     void (async () => {
       try {
-        if (parsedTopic.kind === 'status') await applyMqttStatus(parsedTopic.base, raw)
-        else await applyMqttState(parsedTopic.base, raw)
+        if (parsedTopic.kind === 'status') {
+          await applyMqttStatus(parsedTopic.base, raw, parsedTopic.boardStatus)
+        } else await applyMqttState(parsedTopic.base, raw)
       } catch (e) {
         console.error('[mqtt-worker] message', topic, e)
       }

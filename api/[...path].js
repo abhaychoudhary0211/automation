@@ -340,6 +340,108 @@ export default async function handler(req, res) {
       return send(res, 405, { error: 'Method not allowed' })
     }
 
+    // /api/boards/provision — Clerk owner; MQTT creds are per-board (not APP_KEY)
+    if (resource === 'boards' && id === 'provision' && method === 'POST') {
+      const homeId = String(body.homeId || '').trim()
+      const deviceIds = Array.isArray(body.deviceIds)
+        ? [...new Set(body.deviceIds.map((x) => String(x || '').trim()).filter(Boolean))]
+        : []
+      const relayPins = body.relayPins && typeof body.relayPins === 'object' ? body.relayPins : {}
+      if (!homeId || !deviceIds.length) {
+        return send(res, 400, { error: 'homeId and deviceIds[] are required' })
+      }
+      if (deviceIds.length > 8) return send(res, 400, { error: 'Max 8 relays per board' })
+      await requireHomeAccess(db, userId, homeId)
+      const switches = []
+      for (const did of deviceIds) {
+        const snap = await db.collection('devices').doc(did).get()
+        if (!snap.exists) return send(res, 404, { error: `Device not found: ${did}` })
+        const data = snap.data() || {}
+        if (String(data.homeId) !== homeId) {
+          return send(res, 403, { error: `Device ${did} is not in this home` })
+        }
+        const pin = Number(relayPins[did] ?? 12)
+        if (!Number.isInteger(pin) || pin < 0 || pin > 39) {
+          return send(res, 400, { error: `Invalid relay GPIO for ${did}` })
+        }
+        switches.push({
+          id: did,
+          name: String(data.name || did),
+          type: String(data.type || 'switch'),
+          relayPin: pin,
+        })
+      }
+      const boardId = `nxb-${randomBytes(6).toString('hex')}`
+      const mqttPassword = randomBytes(24).toString('base64url')
+      const claimSecret = randomBytes(24).toString('base64url')
+      const t = Date.now()
+      await db.collection('boards').doc(boardId).set({
+        boardId,
+        homeId,
+        ownerId: userId,
+        mqttUsername: boardId,
+        mqttPasswordHash: hashSecret(mqttPassword),
+        claimSecretHash: hashSecret(claimSecret),
+        switchIds: switches.map((s) => s.id),
+        status: 'provisioned',
+        createdAt: t,
+        updatedAt: t,
+      })
+      await db.collection('productDevices').doc(boardId).set({
+        deviceId: boardId,
+        claimSecretHash: hashSecret(claimSecret),
+        mqttUsername: boardId,
+        mqttTopic: `boards/${boardId}`,
+        model: 'nexus-board-multi',
+        relayPins: switches.map((s) => s.relayPin),
+        switchIds: switches.map((s) => s.id),
+        status: 'claimed',
+        homeId,
+        ownerId: userId,
+        linkedDeviceDocId: switches[0]?.id || null,
+        createdAt: t,
+        updatedAt: t,
+        claimedAt: t,
+      })
+      const relays = []
+      for (const sw of switches) {
+        const mqttTopic = `boards/${boardId}/${sw.id}`
+        await db.collection('devices').doc(sw.id).update({
+          mqttTopic,
+          boardId,
+          updatedAt: t,
+        })
+        relays.push({
+          switchId: sw.id,
+          name: sw.name,
+          type: sw.type,
+          relayPin: sw.relayPin,
+          mqttTopic,
+        })
+      }
+      await writeActivity(db, {
+        homeId,
+        ownerId: userId,
+        type: 'device_updated',
+        message: `Provisioned board ${boardId} (${switches.length} relays)`,
+        meta: { boardId, switchIds: switches.map((s) => s.id) },
+      })
+      return send(res, 201, {
+        board: {
+          boardId,
+          mqttUsername: boardId,
+          mqttPassword,
+          claimSecret,
+          boardStatusTopic: `boards/${boardId}/status`,
+          relays,
+          mosquitto: {
+            note: 'On the VPS add this user without wiping others (do not use -c)',
+            commandHint: `mosquitto_passwd -b /path/to/passwd ${boardId} '<mqttPassword from this response>'`,
+          },
+        },
+      })
+    }
+
     // /api/devices  (GET/POST ?homeId=), PATCH ?id=, POST /api/devices/claim
     if (resource === 'devices') {
       if (id === 'claim' && method === 'POST') {

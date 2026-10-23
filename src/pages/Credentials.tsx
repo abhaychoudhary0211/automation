@@ -6,8 +6,9 @@ import { defaultLabBroker, type FirmwareBrokerConfig } from '@/lib/esp32Firmware
 const BROKER_KEY = 'nexus.firmwareBroker'
 
 /**
- * Browser-local notes only. ESP auth is per-device (DEVICE_ID + Mosquitto password in Zero Code).
- * Vercel bridge uses MQTT_USERNAME=nexus_bridge from server env — not this form.
+ * Platform / bridge reference only.
+ * APP-style keys here are NOT Mosquitto credentials for ESP boards.
+ * ESP MQTT users come from POST /api/boards/provision (boardId + one-time password).
  */
 function loadBroker(): FirmwareBrokerConfig {
   const defaults = defaultLabBroker()
@@ -29,11 +30,7 @@ function loadBroker(): FirmwareBrokerConfig {
 
 function persistKeys(username: string, password: string) {
   const defaults = defaultLabBroker()
-  const next: FirmwareBrokerConfig = {
-    ...defaults,
-    username,
-    password,
-  }
+  const next: FirmwareBrokerConfig = { ...defaults, username, password }
   localStorage.setItem(BROKER_KEY, JSON.stringify(next))
   return next
 }
@@ -59,8 +56,8 @@ export function Credentials() {
         <div>
           <h1 className="font-display text-2xl font-bold text-ink-900">Credentials</h1>
           <p className="mt-1 text-sm text-ink-500">
-            Reference for the <strong>server bridge</strong> account. ESP boards do not use these —
-            Zero Code burns per-device Mosquitto user = device id.
+            Server <strong>bridge</strong> account reminder only. ESP boards never use these values
+            — Zero Code provisions a per-board Mosquitto user via your signed-in session.
           </p>
         </div>
         <Button type="button" variant="secondary" onClick={() => setBroker(loadBroker())}>
@@ -69,15 +66,14 @@ export function Credentials() {
       </div>
 
       <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-        Production: set <code>MQTT_USERNAME=nexus_bridge</code> and matching{' '}
-        <code>MQTT_PASSWORD</code> on Vercel / <code>.env</code> (preserve existing passwd unless
-        wrong). ESP: <code>mosquitto_passwd -b</code> with username = Firestore device id /{' '}
-        <code>devices/{'{id}'}</code>.
+        Vercel / <code>.env</code>: <code>MQTT_USERNAME=nexus_bridge</code> + existing{' '}
+        <code>MQTT_PASSWORD</code> (do not rotate unless wrong). Customer login is Clerk. Board MQTT
+        users are created with <code>mosquitto_passwd -b</code> after Zero Code provision.
       </p>
 
       <div className="max-w-xl space-y-4 rounded-2xl border border-ink-100 bg-white p-5">
         <h2 className="font-display text-base font-semibold text-ink-900">
-          Bridge account (server only)
+          Bridge (server env — not ESP)
         </h2>
         <label className="block space-y-1.5">
           <span className="text-xs font-semibold uppercase tracking-wide text-ink-400">
@@ -108,7 +104,7 @@ export function Credentials() {
               variant="secondary"
               className="!px-3"
               onClick={() => setShowPass((v) => !v)}
-              aria-label={showPass ? 'Hide secret' : 'Show secret'}
+              aria-label={showPass ? 'Hide' : 'Show'}
             >
               {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </Button>

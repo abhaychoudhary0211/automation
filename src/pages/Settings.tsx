@@ -176,7 +176,7 @@ export function Settings() {
             Add a room and devices on the Dashboard first, then generate board firmware here.
           </p>
         ) : (
-          <ZeroCodeWizard rooms={rooms} devices={devices} />
+          <ZeroCodeWizard rooms={rooms} devices={devices} homeId={activeHome?.id ?? ''} />
         )}
       </section>
 
