@@ -1,7 +1,8 @@
 import { Link, Navigate } from 'react-router-dom'
 import { SignInButton, SignUpButton, SignedIn, SignedOut, useAuth } from '@clerk/clerk-react'
-import { ArrowRight, Globe2, Lock, Radio, Smartphone } from 'lucide-react'
+import { ArrowRight, Download, Globe2, Lock, Radio, Smartphone } from 'lucide-react'
 import { hasClerkConfig, isDemoMode } from '@/lib/config'
+import { downloadNexusHomeLibraryZip } from '@/lib/esp32Firmware'
 import { Button } from '@/components/ui/Button'
 
 export function Landing() {
@@ -33,6 +34,14 @@ function LandingContent({ clerk }: { clerk: boolean }) {
           </span>
         </div>
         <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            className="hidden sm:inline-flex"
+            onClick={() => downloadNexusHomeLibraryZip()}
+          >
+            <Download className="h-4 w-4" /> ESP library
+          </Button>
           {clerk ? (
             <>
               <SignedOut>
@@ -104,6 +113,14 @@ function LandingContent({ clerk }: { clerk: boolean }) {
                 </Link>
               </SignedIn>
             )}
+            <Button
+              type="button"
+              variant="secondary"
+              className="px-5 py-3"
+              onClick={() => downloadNexusHomeLibraryZip()}
+            >
+              <Download className="h-4 w-4" /> Download ESP library
+            </Button>
           </div>
         </div>
 
