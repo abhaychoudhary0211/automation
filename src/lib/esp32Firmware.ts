@@ -1,5 +1,8 @@
 import type { Device, Room } from '@/types'
-import isrgRootX1Pem from '../../firmware/esp32_commercial/isrgrootx1.pem?raw'
+import nexusHomeH from '../../firmware/arduino/NexusHome/src/NexusHome.h?raw'
+import nexusCloudCpp from '../../firmware/arduino/NexusHome/src/NexusCloud.cpp?raw'
+import nexusLibraryProps from '../../firmware/arduino/NexusHome/library.properties?raw'
+import nexusLibraryReadme from '../../firmware/arduino/NexusHome/README.md?raw'
 
 export type FirmwareBrokerConfig = {
   host: string
@@ -45,12 +48,11 @@ export type ZeroCodeBundle = {
   folderName: string
   inoFileName: string
   ino: string
-  configH: string
 }
 
 /**
  * SoftAP setup portal + cloud GPIO control (APP_KEY / APP_SECRET in the .ino).
- * Broker host/port/TLS CA live only in NexusConfig.h — not in the main sketch.
+ * Broker host/port/TLS CA live in the NexusHome Arduino library (not a sketch tab).
  */
 export function generateZeroCodeBundle(opts: {
   boardLabel: string
@@ -159,12 +161,13 @@ void applyPower_${n}(bool on) {
  * Devices: ${pins.map((p) => p.device.name).join(', ')}
  *
  * Edit APP_KEY / APP_SECRET / SWITCH_ID / RELAYPIN below.
- * Broker host, port, and TLS CA are in NexusConfig.h (do not put them on the SoftAP page).
+ * Cloud host/port/TLS: install NexusHome library once (not editable as a sketch tab).
  *
  * Arduino IDE:
- *   1) Unzip → open the folder (sketch name must match the .ino)
- *   2) Board → ${ideBoard}
-${isS3 ? ' *   3) Tools → USB CDC On Boot → Enabled (if Serial Monitor is blank)\n' : ''} *   Libraries: PubSubClient, ArduinoJson
+ *   1) Install NexusHome.zip once → Sketch → Include Library → Add .ZIP Library
+ *   2) Unzip this sketch → open the folder (name must match the .ino)
+ *   3) Board → ${ideBoard}
+${isS3 ? ' *   4) Tools → USB CDC On Boot → Enabled (if Serial Monitor is blank)\n' : ''} *   Libraries: NexusHome, PubSubClient, ArduinoJson
  *
  * SETUP
  * 1) Flash this sketch to your ${chipLabel}.
@@ -184,7 +187,7 @@ ${isS3 ? ' *   3) Tools → USB CDC On Boot → Enabled (if Serial Monitor is bl
 #include <Preferences.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
-#include "NexusConfig.h"
+#include <NexusHome.h>
 
 // -------- YOUR KEYS (from Nexus → Credentials) --------
 #define APP_KEY           "${escapeC(broker.username)}"
@@ -449,45 +452,11 @@ void loop() {
 }
 `
 
-  const configH = generateNexusConfigH(broker)
-
   return {
     folderName,
     inoFileName: `${folderName}.ino`,
     ino,
-    configH,
   }
-}
-
-/** Cloud endpoint file — ship beside the sketch; SoftAP never asks for these. */
-export function generateNexusConfigH(broker: FirmwareBrokerConfig): string {
-  const ca = broker.useTls
-    ? `// Let's Encrypt ISRG Root X1 — mqtts without setInsecure()
-static const char NEXUS_ROOT_CA[] PROGMEM = R"EOF(
-${String(isrgRootX1Pem).trim()}
-)EOF";
-`
-    : `static const char NEXUS_ROOT_CA[] PROGMEM = "";
-`
-
-  return `/**
- * NexusConfig.h — Nexus cloud endpoint (internal)
- *
- * Keep this file next to the .ino. You normally do not edit it.
- * SoftAP portal never asks for these values.
- */
-#pragma once
-
-#ifndef NEXUS_CONFIG_H
-#define NEXUS_CONFIG_H
-
-static const bool NEXUS_USE_TLS = ${broker.useTls ? 'true' : 'false'};
-static const char* NEXUS_HOST = "${escapeC(broker.host)}";
-static const uint16_t NEXUS_PORT = ${broker.port};
-
-${ca}
-#endif
-`
 }
 
 /** @deprecated — prefer generateZeroCodeBundle */
@@ -522,13 +491,24 @@ export function downloadIno(filename: string, contents: string) {
   downloadBlob(filename.endsWith('.ino') ? filename : `${filename}.ino`, contents, 'text/x-arduino')
 }
 
+/** Sketch only — cloud endpoint comes from the NexusHome library. */
 export function downloadZeroCodeZip(bundle: ZeroCodeBundle) {
   const files = [
     { name: `${bundle.folderName}/${bundle.inoFileName}`, contents: bundle.ino },
-    { name: `${bundle.folderName}/NexusConfig.h`, contents: bundle.configH },
   ]
   const zip = buildStoreZip(files)
   downloadBlob(`${bundle.folderName}.zip`, zip, 'application/zip')
+}
+
+/** One-time Arduino library install (host/port live in NexusCloud.cpp, not a sketch tab). */
+export function downloadNexusHomeLibraryZip() {
+  const files = [
+    { name: 'NexusHome/library.properties', contents: String(nexusLibraryProps) },
+    { name: 'NexusHome/README.md', contents: String(nexusLibraryReadme) },
+    { name: 'NexusHome/src/NexusHome.h', contents: String(nexusHomeH) },
+    { name: 'NexusHome/src/NexusCloud.cpp', contents: String(nexusCloudCpp) },
+  ]
+  downloadBlob('NexusHome.zip', buildStoreZip(files), 'application/zip')
 }
 
 export function inoFilename(device: Device, room?: Room | null) {

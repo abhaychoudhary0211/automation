@@ -3,6 +3,7 @@ import { Download } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import {
   defaultLabBroker,
+  downloadNexusHomeLibraryZip,
   downloadZeroCodeZip,
   ESP_CHIP_OPTIONS,
   generateZeroCodeBundle,
@@ -16,13 +17,22 @@ const BROKER_KEY = 'nexus.firmwareBroker'
 type Step = 1 | 2 | 3
 
 function loadBroker(): FirmwareBrokerConfig {
+  const defaults = defaultLabBroker()
   try {
     const raw = localStorage.getItem(BROKER_KEY)
-    if (raw) return { ...defaultLabBroker(), ...JSON.parse(raw) }
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<FirmwareBrokerConfig>
+      // Host/port/TLS are product defaults — never take from account UI
+      return {
+        ...defaults,
+        username: saved.username?.trim() || defaults.username,
+        password: saved.password ?? defaults.password,
+      }
+    }
   } catch {
     /* ignore */
   }
-  return defaultLabBroker()
+  return defaults
 }
 
 export function ZeroCodeWizard({
@@ -143,10 +153,10 @@ export function ZeroCodeWizard({
   return (
     <div className="space-y-4">
       <p className="text-sm text-ink-500">
-        Pick devices → GPIOs → download a zip (sketch + <code className="rounded bg-ink-100 px-1">NexusConfig.h</code>).
-        Main file uses <code className="rounded bg-ink-100 px-1">APP_KEY</code> /{' '}
-        <code className="rounded bg-ink-100 px-1">APP_SECRET</code> — broker host/port stay in the
-        config header. SoftAP only asks for home Wi‑Fi.
+        Install the <strong>NexusHome</strong> library once, then download your sketch. The .ino only
+        has <code className="rounded bg-ink-100 px-1">APP_KEY</code> /{' '}
+        <code className="rounded bg-ink-100 px-1">APP_SECRET</code> and pins — cloud host/port live
+        inside the library (not a sketch tab). SoftAP only asks for home Wi‑Fi.
       </p>
 
       <ol className="flex flex-wrap gap-2 text-xs font-semibold">
@@ -320,16 +330,21 @@ export function ZeroCodeWizard({
             </label>
           </div>
           <p className="rounded-xl bg-ink-50 px-3 py-2 text-xs text-ink-600">
-            MQTT broker (Credentials): <code>{broker.host}:{broker.port}</code>
-            {broker.useTls ? ' TLS' : ''} · <code>{broker.username}</code>
+            App Key from Credentials: <code>{broker.username}</code>. First time: download NexusHome
+            library → Arduino → Sketch → Include Library → Add .ZIP Library.
           </p>
-          <div className="flex justify-between gap-2">
+          <div className="flex flex-wrap justify-between gap-2">
             <Button type="button" variant="secondary" onClick={() => setStep(2)}>
               Back
             </Button>
-            <Button type="button" onClick={handleDownload}>
-              <Download className="h-4 w-4" /> Download zip
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="secondary" onClick={() => downloadNexusHomeLibraryZip()}>
+                <Download className="h-4 w-4" /> Library
+              </Button>
+              <Button type="button" onClick={handleDownload}>
+                <Download className="h-4 w-4" /> Sketch zip
+              </Button>
+            </div>
           </div>
         </div>
       )}

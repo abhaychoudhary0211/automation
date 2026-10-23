@@ -5,19 +5,39 @@ import { defaultLabBroker, type FirmwareBrokerConfig } from '@/lib/esp32Firmware
 
 const BROKER_KEY = 'nexus.firmwareBroker'
 
+/** Only App Key / Secret are user-editable; cloud host/port stay product defaults. */
 function loadBroker(): FirmwareBrokerConfig {
+  const defaults = defaultLabBroker()
   try {
     const raw = localStorage.getItem(BROKER_KEY)
-    if (raw) return { ...defaultLabBroker(), ...JSON.parse(raw) }
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<FirmwareBrokerConfig>
+      return {
+        ...defaults,
+        username: saved.username?.trim() || defaults.username,
+        password: saved.password ?? defaults.password,
+      }
+    }
   } catch {
     /* ignore */
   }
-  return defaultLabBroker()
+  return defaults
+}
+
+function persistKeys(username: string, password: string) {
+  const defaults = defaultLabBroker()
+  const next: FirmwareBrokerConfig = {
+    ...defaults,
+    username,
+    password,
+  }
+  localStorage.setItem(BROKER_KEY, JSON.stringify(next))
+  return next
 }
 
 /**
- * Credentials for Zero Code — App Key / Secret in the .ino.
- * Host/port go only into NexusConfig.h (not the main sketch).
+ * Credentials for Zero Code — users only set App Key / Secret.
+ * Broker host/port/TLS are fixed product defaults (not shown in the account UI).
  */
 export function Credentials() {
   const [broker, setBroker] = useState(loadBroker)
@@ -25,11 +45,11 @@ export function Credentials() {
   const [saved, setSaved] = useState(false)
 
   useEffect(() => {
-    localStorage.setItem(BROKER_KEY, JSON.stringify(broker))
-  }, [broker])
+    persistKeys(broker.username, broker.password)
+  }, [broker.username, broker.password])
 
   function save() {
-    localStorage.setItem(BROKER_KEY, JSON.stringify(broker))
+    setBroker(persistKeys(broker.username, broker.password))
     setSaved(true)
     window.setTimeout(() => setSaved(false), 2000)
   }
@@ -40,8 +60,7 @@ export function Credentials() {
         <div>
           <h1 className="font-display text-2xl font-bold text-ink-900">Credentials</h1>
           <p className="mt-1 text-sm text-ink-500">
-            App Key / Secret for Zero Code downloads. Broker host &amp; port are written only into{' '}
-            <code className="rounded bg-ink-100 px-1">NexusConfig.h</code>, not the main sketch.
+            App Key and App Secret for Zero Code downloads. Keep them private.
           </p>
         </div>
         <Button type="button" variant="secondary" onClick={() => setBroker(loadBroker())}>
@@ -50,8 +69,8 @@ export function Credentials() {
       </div>
 
       <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-        Must match the Mosquitto user on your VPS. Also set the same values as{' '}
-        <code>MQTT_USERNAME</code> / <code>MQTT_PASSWORD</code> on Vercel for the app bridge.
+        Must match your Mosquitto user. Use the same values as <code>MQTT_USERNAME</code> /{' '}
+        <code>MQTT_PASSWORD</code> on the server for the app bridge.
       </p>
 
       <div className="max-w-xl space-y-4 rounded-2xl border border-ink-100 bg-white p-5">
@@ -93,53 +112,6 @@ export function Credentials() {
           </div>
           <span className="text-[11px] text-ink-400">Becomes #define APP_SECRET in the .ino</span>
         </label>
-
-        <details className="rounded-xl border border-ink-100 bg-ink-50/50 p-3">
-          <summary className="cursor-pointer text-sm font-semibold text-ink-700">
-            Cloud endpoint (advanced)
-          </summary>
-          <p className="mt-2 text-[11px] text-ink-400">
-            Written only to NexusConfig.h — not listed as MQTT host/port in the main sketch.
-          </p>
-          <div className="mt-3 space-y-3">
-            <label className="block space-y-1.5">
-              <span className="text-xs font-semibold uppercase tracking-wide text-ink-400">
-                Host
-              </span>
-              <input
-                className="w-full rounded-xl border border-ink-200 bg-white px-3 py-2.5 text-sm"
-                value={broker.host}
-                onChange={(e) => setBroker((b) => ({ ...b, host: e.target.value.trim() }))}
-                placeholder="mqtt.iamabhay0211.site"
-              />
-            </label>
-            <label className="block space-y-1.5">
-              <span className="text-xs font-semibold uppercase tracking-wide text-ink-400">
-                Port
-              </span>
-              <input
-                type="number"
-                className="w-full rounded-xl border border-ink-200 bg-white px-3 py-2.5 text-sm"
-                value={broker.port}
-                onChange={(e) => setBroker((b) => ({ ...b, port: Number(e.target.value) || 1883 }))}
-              />
-            </label>
-            <label className="flex items-center gap-2 text-sm text-ink-700">
-              <input
-                type="checkbox"
-                checked={broker.useTls}
-                onChange={(e) =>
-                  setBroker((b) => ({
-                    ...b,
-                    useTls: e.target.checked,
-                    port: e.target.checked ? 8883 : 1883,
-                  }))
-                }
-              />
-              Use TLS
-            </label>
-          </div>
-        </details>
 
         <Button type="button" onClick={save}>
           {saved ? 'Saved' : 'Save credentials'}
