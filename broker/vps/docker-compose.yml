@@ -5,7 +5,9 @@
 #   sudo cp /etc/letsencrypt/live/mqtt.YOURDOMAIN.com/privkey.pem certs/
 #   sudo chown -R $USER:$USER certs
 #
-# DynSec: run ./scripts/init-dynsec.sh once before first start (see docs/MQTT_DYNSEC_MIGRATION.md).
+# DynSec cutover: run ./scripts/init-dynsec.sh (creates dynamic-security.json if missing).
+# Do NOT map host 1883 — admin listener is container-localhost only.
+# Publish TLS 8883 only. See docs/MQTT_DYNSEC_MIGRATION.md.
 
 services:
   mosquitto:
@@ -15,6 +17,7 @@ services:
       - '8883:8883'
     volumes:
       - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      # Must be a file (init script creates it). A missing path becomes a directory mount — preflight catches that.
       - ./dynamic-security.json:/mosquitto/config/dynamic-security.json
       - ./certs/fullchain.pem:/mosquitto/certs/fullchain.pem:ro
       - ./certs/privkey.pem:/mosquitto/certs/privkey.pem:ro

@@ -23,13 +23,16 @@ describe('buildRegisterBoardCommands', () => {
     const cmds = buildRegisterBoardCommands('nxb-deadbeef', 'secret-pass')
     assert.ok(cmds.some((c) => c.command === 'createRole' && c.rolename === 'role-board-nxb-deadbeef'))
     assert.ok(cmds.some((c) => c.command === 'createClient' && c.username === 'nxb-deadbeef'))
-    assert.ok(cmds.some((c) => c.command === 'addClientRole'))
+    const roleAdd = cmds.find((c) => c.command === 'addClientRole')
+    assert.ok(roleAdd)
+    assert.equal(roleAdd.priority, 1)
 
     const acls = cmds.filter((c) => c.command === 'addRoleACL')
     assert.equal(acls.length, 4)
     for (const a of acls) {
       assert.equal(a.topic, 'boards/nxb-deadbeef/#')
       assert.equal(a.allow, true)
+      assert.equal(a.priority, 1)
     }
     const types = new Set(acls.map((a) => a.acltype))
     assert.ok(types.has('publishClientSend'))

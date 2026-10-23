@@ -138,6 +138,10 @@ export function boardRoleName(boardId) {
   return `role-board-${boardId}`
 }
 
+/** Match broker/vps/scripts/dynsecCliSpec.js DEFAULT_ACL_PRIORITY / ROLE_PRIORITY */
+const ACL_PRIORITY = 1
+const ROLE_PRIORITY = 1
+
 export function buildRegisterBoardCommands(boardId, password) {
   const role = boardRoleName(boardId)
   const topic = `boards/${boardId}/#`
@@ -152,7 +156,7 @@ export function buildRegisterBoardCommands(boardId, password) {
       rolename: role,
       acltype: 'publishClientSend',
       topic,
-      priority: 0,
+      priority: ACL_PRIORITY,
       allow: true,
     },
     {
@@ -160,7 +164,7 @@ export function buildRegisterBoardCommands(boardId, password) {
       rolename: role,
       acltype: 'publishClientReceive',
       topic,
-      priority: 0,
+      priority: ACL_PRIORITY,
       allow: true,
     },
     {
@@ -168,7 +172,7 @@ export function buildRegisterBoardCommands(boardId, password) {
       rolename: role,
       acltype: 'subscribePattern',
       topic,
-      priority: 0,
+      priority: ACL_PRIORITY,
       allow: true,
     },
     {
@@ -176,7 +180,7 @@ export function buildRegisterBoardCommands(boardId, password) {
       rolename: role,
       acltype: 'unsubscribePattern',
       topic,
-      priority: 0,
+      priority: ACL_PRIORITY,
       allow: true,
     },
     {
@@ -189,6 +193,7 @@ export function buildRegisterBoardCommands(boardId, password) {
       command: 'addClientRole',
       username: boardId,
       rolename: role,
+      priority: ROLE_PRIORITY,
     },
   ]
 }

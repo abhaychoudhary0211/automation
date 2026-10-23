@@ -12,7 +12,7 @@
     "dev:lab": "concurrently -k -n mqtt,api,web -c yellow,teal,magenta \"npm:dev:mqtt\" \"npm:dev:api\" \"npm:dev\"",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "node --test server/lib/mosquittoDynsec.test.js",
+    "test": "node --test server/lib/mosquittoDynsec.test.js broker/vps/scripts/dynsecCliSpec.test.js",
     "preview": "vite preview",
     "deploy:firestore": "firebase deploy --only firestore:rules,firestore:indexes",
     "deploy:vercel": "vercel --prod"
