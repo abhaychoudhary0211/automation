@@ -19,6 +19,12 @@ import {
   mqttBridgeStatusBody,
   processPendingCommands,
 } from './mqttBridge'
+import {
+  assertFactoryToken,
+  claimProductDevice,
+  generateFactoryIdentity,
+  provisionProductDevice,
+} from './productDevices'
 
 export type HandlerResult = {
   status: number
@@ -77,6 +83,48 @@ export async function handleApiRequest(input: {
       }
     }
     return fail(405, 'Method not allowed')
+  }
+
+  // Factory tooling — no Clerk; Bearer FACTORY_PROVISION_TOKEN
+  if (path === '/api/factory/identity' && method === 'POST') {
+    try {
+      assertFactoryToken(authHeader)
+    } catch (e) {
+      if (e instanceof HttpError) return fail(e.status, e.message)
+      return fail(401, 'Unauthorized')
+    }
+    return ok({ identity: generateFactoryIdentity() })
+  }
+
+  if (path === '/api/factory/devices' && method === 'POST') {
+    try {
+      assertFactoryToken(authHeader)
+      if (!ready.ok) {
+        return fail(503, 'Server not configured', { missing: ready.missing })
+      }
+      const data = (body ?? {}) as {
+        deviceId?: string
+        claimSecret?: string
+        mqttUsername?: string
+        model?: string
+        relayPins?: number[]
+      }
+      if (!data.deviceId || !data.claimSecret) {
+        return fail(400, 'deviceId and claimSecret are required')
+      }
+      const result = await provisionProductDevice({
+        deviceId: data.deviceId,
+        claimSecret: data.claimSecret,
+        mqttUsername: data.mqttUsername,
+        model: data.model,
+        relayPins: data.relayPins,
+      })
+      return ok({ product: result }, 201)
+    } catch (e) {
+      if (e instanceof HttpError) return fail(e.status, e.message)
+      console.error('[factory]', e)
+      return fail(500, e instanceof Error ? e.message : 'Factory provision failed')
+    }
   }
 
   if (path === '/api/health' && method === 'GET') {
@@ -173,6 +221,30 @@ export async function handleApiRequest(input: {
         return ok({ device })
       }
       return fail(405, 'Method not allowed')
+    }
+
+    // Owner claim — QR on box → associate product with home
+    if (path === '/api/devices/claim' && method === 'POST') {
+      const data = (body ?? {}) as {
+        deviceId?: string
+        claimSecret?: string
+        homeId?: string
+        roomId?: string
+        name?: string
+        type?: string
+      }
+      if (!data.deviceId || !data.claimSecret || !data.homeId || !data.roomId) {
+        return fail(400, 'deviceId, claimSecret, homeId, and roomId are required')
+      }
+      const device = await claimProductDevice(userId, {
+        deviceId: data.deviceId,
+        claimSecret: data.claimSecret,
+        homeId: data.homeId,
+        roomId: data.roomId,
+        name: data.name,
+        type: data.type,
+      })
+      return ok({ device }, 201)
     }
 
     if (path === '/api/devices') {

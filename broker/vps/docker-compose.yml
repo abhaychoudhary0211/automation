@@ -16,6 +16,7 @@ services:
     volumes:
       - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - ./passwd:/mosquitto/config/passwd:ro
+      - ./acl.conf:/mosquitto/config/acl.conf:ro
       - ./certs/fullchain.pem:/mosquitto/certs/fullchain.pem:ro
       - ./certs/privkey.pem:/mosquitto/certs/privkey.pem:ro
       - mosquitto-data:/mosquitto/data

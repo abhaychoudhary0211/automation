@@ -3,9 +3,11 @@
  * Heavy deps are dynamically imported inside the handler so boot never crashes
  * before we can return JSON (unlike static imports of firebase-admin / clerk).
  *
- * Routes: /api/homes, /api/rooms, /api/devices, /api/devices/:id,
- *         /api/automations, /api/automations/:id, /api/activity
+ * Routes: /api/homes, /api/rooms, /api/devices, /api/devices/claim,
+ *         /api/factory/identity, /api/factory/devices,
+ *         /api/automations, /api/activity
  */
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 
 function send(res, status, body) {
   res.statusCode = status
@@ -162,8 +164,98 @@ function readBody(req) {
   return req.body
 }
 
+function hashSecret(secret) {
+  return createHash('sha256').update(String(secret), 'utf8').digest('hex')
+}
+
+function timingSafeEqualHex(a, b) {
+  const ba = Buffer.from(String(a), 'utf8')
+  const bb = Buffer.from(String(b), 'utf8')
+  if (ba.length !== bb.length) return false
+  return timingSafeEqual(ba, bb)
+}
+
+function assertFactoryToken(req) {
+  const token = process.env.FACTORY_PROVISION_TOKEN?.trim()
+  if (!token) {
+    const err = new Error('FACTORY_PROVISION_TOKEN is not set')
+    err.status = 503
+    throw err
+  }
+  const header = req.headers?.authorization || req.headers?.Authorization
+  const auth = Array.isArray(header) ? header[0] : header
+  if (auth !== `Bearer ${token}`) {
+    const err = new Error('Unauthorized')
+    err.status = 401
+    throw err
+  }
+}
+
 export default async function handler(req, res) {
   try {
+    const method = (req.method || 'GET').toUpperCase()
+    const parts = getPathSegments(req)
+    const [resource, id] = parts
+    const body = readBody(req)
+    const q = (key) => {
+      const v = req.query?.[key]
+      return Array.isArray(v) ? v[0] : v
+    }
+
+    // Factory routes — Bearer FACTORY_PROVISION_TOKEN (no Clerk)
+    if (resource === 'factory') {
+      assertFactoryToken(req)
+      if (!process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim()) {
+        return send(res, 503, { error: 'Server not configured', missing: ['FIREBASE_SERVICE_ACCOUNT_JSON'] })
+      }
+      const db = await getDb()
+      if (id === 'identity' && method === 'POST') {
+        const deviceId = `nx-${randomBytes(6).toString('hex')}`
+        const claimSecret = randomBytes(24).toString('base64url')
+        const mqttPassword = randomBytes(24).toString('base64url')
+        return send(res, 200, {
+          identity: { deviceId, claimSecret, mqttUsername: deviceId, mqttPassword },
+        })
+      }
+      if (id === 'devices' && method === 'POST') {
+        const deviceId = String(body.deviceId || '').trim()
+        const claimSecret = String(body.claimSecret || '').trim()
+        if (!deviceId || claimSecret.length < 16) {
+          return send(res, 400, { error: 'deviceId and claimSecret (min 16) required' })
+        }
+        const ref = db.collection('productDevices').doc(deviceId)
+        if ((await ref.get()).exists) {
+          return send(res, 409, { error: 'deviceId already provisioned' })
+        }
+        const t = Date.now()
+        const mqttUsername = String(body.mqttUsername || deviceId).trim()
+        await ref.set({
+          deviceId,
+          claimSecretHash: hashSecret(claimSecret),
+          mqttUsername,
+          mqttTopic: `devices/${deviceId}`,
+          model: String(body.model || 'nexus-relay-1'),
+          relayPins: Array.isArray(body.relayPins) ? body.relayPins : [26],
+          status: 'unclaimed',
+          homeId: null,
+          ownerId: null,
+          linkedDeviceDocId: null,
+          createdAt: t,
+          updatedAt: t,
+        })
+        return send(res, 201, {
+          product: {
+            deviceId,
+            mqttUsername,
+            mqttTopic: `devices/${deviceId}`,
+            claimQr: `https://automation-nexus.vercel.app/app/devices?claim=${encodeURIComponent(deviceId)}&secret=${encodeURIComponent(claimSecret)}`,
+            note: 'Create Mosquitto user=mqttUsername with a strong password; burn into firmware. Do not store MQTT password in Firestore.',
+          },
+        })
+      }
+      return send(res, 404, { error: 'Not found' })
+    }
+
     if (!process.env.CLERK_SECRET_KEY?.trim()) {
       return send(res, 503, {
         error: 'Server not configured',
@@ -177,16 +269,8 @@ export default async function handler(req, res) {
       })
     }
 
-    const method = (req.method || 'GET').toUpperCase()
-    const parts = getPathSegments(req)
-    const [resource, id] = parts
     const userId = await requireUser(req)
     const db = await getDb()
-    const body = readBody(req)
-    const q = (key) => {
-      const v = req.query?.[key]
-      return Array.isArray(v) ? v[0] : v
-    }
 
     // /api/homes
     if (resource === 'homes' && !id) {
@@ -256,8 +340,70 @@ export default async function handler(req, res) {
       return send(res, 405, { error: 'Method not allowed' })
     }
 
-    // /api/devices  (GET/POST ?homeId=)  and PATCH ?id=
+    // /api/devices  (GET/POST ?homeId=), PATCH ?id=, POST /api/devices/claim
     if (resource === 'devices') {
+      if (id === 'claim' && method === 'POST') {
+        const productId = String(body.deviceId || '').trim()
+        const claimSecret = String(body.claimSecret || '').trim()
+        const homeId = String(body.homeId || '').trim()
+        const roomId = String(body.roomId || '').trim()
+        if (!productId || !claimSecret || !homeId || !roomId) {
+          return send(res, 400, {
+            error: 'deviceId, claimSecret, homeId, and roomId are required',
+          })
+        }
+        await requireHomeAccess(db, userId, homeId)
+        const pref = db.collection('productDevices').doc(productId)
+        const ps = await pref.get()
+        if (!ps.exists) return send(res, 404, { error: 'Unknown device — check the QR code' })
+        const product = ps.data() || {}
+        if (product.status === 'claimed') {
+          return send(res, 409, { error: 'Device already claimed' })
+        }
+        if (!timingSafeEqualHex(String(product.claimSecretHash || ''), hashSecret(claimSecret))) {
+          return send(res, 403, { error: 'Invalid claim secret' })
+        }
+        const roomSnap = await db.collection('rooms').doc(roomId).get()
+        if (!roomSnap.exists || String(roomSnap.data()?.homeId) !== homeId) {
+          return send(res, 400, { error: 'roomId does not belong to this home' })
+        }
+        const t = Date.now()
+        const mqttTopic = String(product.mqttTopic || `devices/${productId}`)
+        const name = String(body.name || `Device ${productId.slice(-6)}`).trim()
+        const type = String(body.type || 'switch')
+        const doc = {
+          homeId,
+          roomId,
+          name,
+          type,
+          status: 'offline',
+          state: { power: false },
+          mqttTopic,
+          productDeviceId: productId,
+          lastSeenAt: null,
+          createdAt: t,
+          updatedAt: t,
+        }
+        const ref = await db.collection('devices').add(doc)
+        await pref.update({
+          status: 'claimed',
+          homeId,
+          ownerId: userId,
+          linkedDeviceDocId: ref.id,
+          claimedAt: t,
+          updatedAt: t,
+          claimSecretHash: hashSecret(randomBytes(32).toString('hex')),
+        })
+        await writeActivity(db, {
+          homeId,
+          ownerId: userId,
+          type: 'device_created',
+          message: `Claimed product “${name}” (${productId})`,
+          meta: { deviceId: ref.id, productDeviceId: productId },
+        })
+        return send(res, 201, { device: { id: ref.id, ...doc } })
+      }
+
       const deviceId = id || q('id') || body.id
 
       if (method === 'PATCH') {

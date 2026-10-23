@@ -1,23 +1,42 @@
-import { useState } from 'react'
-import { Code2, Plus, RefreshCw } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { Code2, Plus, QrCode, RefreshCw } from 'lucide-react'
 import { useHomeContext } from '@/context/HomeContext'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { ZeroCodeWizard } from '@/components/firmware/ZeroCodeWizard'
 import { formatErrorMessage } from '@/lib/apiClient'
 import { createDevice } from '@/services/devices'
+import { claimDevice } from '@/services/claim'
 import type { Device, DeviceType } from '@/types'
 
 export function Devices() {
+  const [searchParams, setSearchParams] = useSearchParams()
   const { activeHome, rooms, devices, loading, refreshDemo } = useHomeContext()
   const [addOpen, setAddOpen] = useState(false)
   const [zeroOpen, setZeroOpen] = useState(false)
+  const [claimOpen, setClaimOpen] = useState(false)
   const [preselect, setPreselect] = useState<string[]>([])
   const [name, setName] = useState('')
   const [roomId, setRoomId] = useState('')
   const [type, setType] = useState<DeviceType>('switch')
+  const [claimId, setClaimId] = useState('')
+  const [claimSecret, setClaimSecret] = useState('')
+  const [claimName, setClaimName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const c = searchParams.get('claim')
+    const s = searchParams.get('secret')
+    if (c || s) {
+      setClaimId(c ?? '')
+      setClaimSecret(s ?? '')
+      setClaimOpen(true)
+      setRoomId(rooms[0]?.id ?? '')
+      setSearchParams({}, { replace: true })
+    }
+  }, [searchParams, setSearchParams, rooms])
 
   function openZeroCode(device?: Device) {
     setPreselect(device ? [device.id] : [])
@@ -45,6 +64,32 @@ export function Devices() {
     }
   }
 
+  async function handleClaim(e: React.FormEvent) {
+    e.preventDefault()
+    if (!activeHome || !claimId.trim() || !claimSecret.trim() || !roomId) return
+    setBusy(true)
+    setError(null)
+    try {
+      await claimDevice({
+        deviceId: claimId.trim(),
+        claimSecret: claimSecret.trim(),
+        homeId: activeHome.id,
+        roomId,
+        name: claimName.trim() || undefined,
+        type,
+      })
+      setClaimOpen(false)
+      setClaimId('')
+      setClaimSecret('')
+      setClaimName('')
+      refreshDemo()
+    } catch (err) {
+      setError(formatErrorMessage(err, 'Failed to claim device'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (loading) {
     return <p className="text-sm text-ink-500">Loading devices…</p>
   }
@@ -60,6 +105,18 @@ export function Devices() {
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="secondary" onClick={() => refreshDemo()} aria-label="Refresh">
             <RefreshCw className="h-4 w-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => {
+              setRoomId(rooms[0]?.id ?? '')
+              setError(null)
+              setClaimOpen(true)
+            }}
+            disabled={rooms.length === 0}
+          >
+            <QrCode className="h-4 w-4" /> Claim device
           </Button>
           <Button
             type="button"
@@ -199,6 +256,69 @@ export function Devices() {
           initialDeviceIds={preselect}
           onDone={() => setZeroOpen(false)}
         />
+      </Modal>
+
+      <Modal open={claimOpen} title="Claim product device" onClose={() => setClaimOpen(false)}>
+        <form className="space-y-4" onSubmit={handleClaim}>
+          <p className="text-xs text-ink-500">
+            Enter the Device ID and claim secret from the product QR (or scan opens this form).
+            MQTT passwords are never entered here.
+          </p>
+          {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
+          <label className="block space-y-1.5">
+            <span className="text-xs font-semibold uppercase tracking-wide text-ink-400">
+              Device ID
+            </span>
+            <input
+              required
+              value={claimId}
+              onChange={(e) => setClaimId(e.target.value)}
+              className="w-full rounded-xl border border-ink-200 bg-ink-50 px-3 py-2.5 text-sm font-mono"
+              placeholder="nx-…"
+            />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="text-xs font-semibold uppercase tracking-wide text-ink-400">
+              Claim secret
+            </span>
+            <input
+              required
+              value={claimSecret}
+              onChange={(e) => setClaimSecret(e.target.value)}
+              className="w-full rounded-xl border border-ink-200 bg-ink-50 px-3 py-2.5 text-sm font-mono"
+              autoComplete="off"
+            />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="text-xs font-semibold uppercase tracking-wide text-ink-400">
+              Display name
+            </span>
+            <input
+              value={claimName}
+              onChange={(e) => setClaimName(e.target.value)}
+              className="w-full rounded-xl border border-ink-200 bg-ink-50 px-3 py-2.5 text-sm"
+              placeholder="Living room switch"
+            />
+          </label>
+          <label className="block space-y-1.5">
+            <span className="text-xs font-semibold uppercase tracking-wide text-ink-400">Room</span>
+            <select
+              required
+              value={roomId}
+              onChange={(e) => setRoomId(e.target.value)}
+              className="w-full rounded-xl border border-ink-200 bg-ink-50 px-3 py-2.5 text-sm"
+            >
+              {rooms.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Button type="submit" disabled={busy} className="w-full">
+            {busy ? 'Claiming…' : 'Claim device'}
+          </Button>
+        </form>
       </Modal>
     </div>
   )
