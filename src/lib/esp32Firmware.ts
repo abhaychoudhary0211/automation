@@ -5,7 +5,7 @@ export type FirmwareBrokerConfig = {
   host: string
   port: number
   useTls: boolean
-  /** Shown in sketch as APP_KEY (Sinric-style) — Mosquitto username under the hood */
+  /** Shown in sketch as APP_KEY — Mosquitto username under the hood */
   username: string
   /** Shown in sketch as APP_SECRET — Mosquitto password under the hood */
   password: string
@@ -49,7 +49,7 @@ export type ZeroCodeBundle = {
 }
 
 /**
- * SoftAP setup portal + cloud GPIO control (Sinric-style keys in the .ino).
+ * SoftAP setup portal + cloud GPIO control (APP_KEY / APP_SECRET in the .ino).
  * Broker host/port/TLS CA live only in NexusConfig.h — not in the main sketch.
  */
 export function generateZeroCodeBundle(opts: {
@@ -144,8 +144,6 @@ void applyPower_${n}(bool on) {
       const n = i + 1
       return `    {
       String setT = String(SWITCH_ID_${n}) + "/set";
-      String stT = String(SWITCH_ID_${n}) + "/status";
-      mqtt.publish(stT.c_str(), "online", true);
       mqtt.subscribe(setT.c_str(), 1);
       publishState_${n}();
     }`
@@ -160,7 +158,7 @@ void applyPower_${n}(bool on) {
  * Chip: ${chipLabel}
  * Devices: ${pins.map((p) => p.device.name).join(', ')}
  *
- * Like Sinric Pro: edit APP_KEY / APP_SECRET / SWITCH_ID / RELAYPIN below.
+ * Edit APP_KEY / APP_SECRET / SWITCH_ID / RELAYPIN below.
  * Broker host, port, and TLS CA are in NexusConfig.h (do not put them on the SoftAP page).
  *
  * Arduino IDE:
@@ -188,10 +186,10 @@ ${isS3 ? ' *   3) Tools → USB CDC On Boot → Enabled (if Serial Monitor is bl
 #include <ArduinoJson.h>
 #include "NexusConfig.h"
 
-// -------- YOUR KEYS (from Nexus → Credentials) — same idea as Sinric APP_KEY / APP_SECRET --------
+// -------- YOUR KEYS (from Nexus → Credentials) --------
 #define APP_KEY           "${escapeC(broker.username)}"
 #define APP_SECRET        "${escapeC(broker.password)}"
-// -------------------------------------------------------------------------------------------------
+// ------------------------------------------------------
 
 // SoftAP (phone joins for Wi‑Fi setup only — NOT your home router, NOT cloud secrets)
 const char* AP_SSID = "${escapeC(softAp)}";
@@ -209,10 +207,25 @@ PubSubClient mqtt;
 bool portalMode = false;
 String savedSsid;
 String savedPass;
+uint32_t lastStatusHbMs = 0;
 
 void startPortal(); // forward decl (used by handleSave)
+void publishOnlineAll();
 
 ${applyFns}
+
+void publishOnlineAll() {
+${pins
+  .map((_, i) => {
+    const n = i + 1
+    return `  {
+    String stT = String(SWITCH_ID_${n}) + "/status";
+    mqtt.publish(stT.c_str(), "online", true);
+  }`
+  })
+  .join('\n')}
+  lastStatusHbMs = millis();
+}
 
 void onMessage(char* topic, byte* payload, unsigned int length) {
   StaticJsonDocument<256> doc;
@@ -228,6 +241,7 @@ void ensureMqtt() {
     Serial.println("[nexus] connecting to cloud...");
     if (mqtt.connect(clientId.c_str(), APP_KEY, APP_SECRET, lwt.c_str(), 1, true, "offline")) {
 ${subscribes}
+      publishOnlineAll();
       Serial.println("[nexus] cloud ok — app can control GPIOs");
     } else {
       Serial.printf("[nexus] cloud fail rc=%d\\n", mqtt.state());
@@ -428,6 +442,10 @@ void loop() {
   }
   if (!mqtt.connected()) ensureMqtt();
   mqtt.loop();
+  // Heartbeat so the dashboard marks Online only while ESP is alive (~30s)
+  if (mqtt.connected() && millis() - lastStatusHbMs > 30000UL) {
+    publishOnlineAll();
+  }
 }
 `
 
@@ -441,7 +459,7 @@ void loop() {
   }
 }
 
-/** Cloud endpoint file — Sinric hides this inside their SDK; we ship it beside the sketch. */
+/** Cloud endpoint file — ship beside the sketch; SoftAP never asks for these. */
 export function generateNexusConfigH(broker: FirmwareBrokerConfig): string {
   const ca = broker.useTls
     ? `// Let's Encrypt ISRG Root X1 — mqtts without setInsecure()

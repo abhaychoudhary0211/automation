@@ -88,7 +88,24 @@ homes/1CU5p2GC10evD3msqbmH/devices/5e427e2b-f6e2-4ed9-9f80-ebd8bdd5c938
 | ESP32 → app* | `{mqttTopic}/state` | `{"power":true}` |
 | Status / LWT | `{mqttTopic}/status` | `online` / `offline` |
 
-\*State feedback into Firestore is not wired yet — bridge currently **publishes set** only.
+\*Online/offline and state feedback require the long-running worker (below), not Vercel alone.
+
+## 4b. Presence worker (required for real Online)
+
+Vercel cannot hold an MQTT socket. Run on your VPS or PC (same `.env` as the API):
+
+```bash
+npm run mqtt:worker
+```
+
+Local `npm run dev:api` starts this worker automatically when `MQTT_*` is set.
+
+| ESP publishes | Worker writes |
+|---------------|---------------|
+| `{topic}/status` = `online` / `offline` | `devices.status` |
+| `{topic}/state` JSON | `devices.state` + online |
+
+Dashboard **Online** only after the ESP heartbeats status (Zero Code every ~30s). Stale (~90s) → Offline.
 
 ## 5. ESP32 firmware
 

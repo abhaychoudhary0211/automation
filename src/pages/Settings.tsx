@@ -168,7 +168,7 @@ export function Settings() {
         <div className="mb-3 flex items-center gap-2">
           <Radio className="h-4 w-4 text-brand-700" />
           <h2 className="font-display text-base font-semibold text-ink-900">
-            Zero Code (like SinricPro)
+            Zero Code
           </h2>
         </div>
         {rooms.length === 0 || devices.length === 0 ? (

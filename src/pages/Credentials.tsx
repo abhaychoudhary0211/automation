@@ -16,7 +16,7 @@ function loadBroker(): FirmwareBrokerConfig {
 }
 
 /**
- * Credentials for Zero Code — Sinric-style App Key / Secret in the .ino.
+ * Credentials for Zero Code — App Key / Secret in the .ino.
  * Host/port go only into NexusConfig.h (not the main sketch).
  */
 export function Credentials() {
@@ -40,9 +40,8 @@ export function Credentials() {
         <div>
           <h1 className="font-display text-2xl font-bold text-ink-900">Credentials</h1>
           <p className="mt-1 text-sm text-ink-500">
-            App Key / Secret for Zero Code (like Sinric Pro). Broker host &amp; port are written
-            only into <code className="rounded bg-ink-100 px-1">NexusConfig.h</code>, not the main
-            sketch.
+            App Key / Secret for Zero Code downloads. Broker host &amp; port are written only into{' '}
+            <code className="rounded bg-ink-100 px-1">NexusConfig.h</code>, not the main sketch.
           </p>
         </div>
         <Button type="button" variant="secondary" onClick={() => setBroker(loadBroker())}>

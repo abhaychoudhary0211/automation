@@ -71,8 +71,10 @@ export function DeviceCard({ device, delay = 0 }: Props) {
         <button
           type="button"
           onClick={() => void toggleDevicePower(device)}
+          disabled={!online}
+          title={online ? undefined : 'Device offline — wait for ESP MQTT status'}
           className={cn(
-            'rounded-full px-4 py-2 text-sm font-semibold transition',
+            'rounded-full px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40',
             on
               ? 'bg-ink-900 text-white hover:bg-ink-800'
               : 'bg-brand-700 text-white hover:bg-brand-800',

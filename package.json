@@ -7,6 +7,7 @@
     "dev": "vite",
     "dev:api": "tsx server/local-api.ts",
     "dev:mqtt": "tsx server/local-mqtt-broker.ts",
+    "mqtt:worker": "tsx server/mqtt-worker.ts",
     "dev:all": "concurrently -k -n api,web -c teal,magenta \"npm:dev:api\" \"npm:dev\"",
     "dev:lab": "concurrently -k -n mqtt,api,web -c yellow,teal,magenta \"npm:dev:mqtt\" \"npm:dev:api\" \"npm:dev\"",
     "build": "tsc -b && vite build",

@@ -144,7 +144,7 @@ export function ZeroCodeWizard({
     <div className="space-y-4">
       <p className="text-sm text-ink-500">
         Pick devices → GPIOs → download a zip (sketch + <code className="rounded bg-ink-100 px-1">NexusConfig.h</code>).
-        Main file uses Sinric-style <code className="rounded bg-ink-100 px-1">APP_KEY</code> /{' '}
+        Main file uses <code className="rounded bg-ink-100 px-1">APP_KEY</code> /{' '}
         <code className="rounded bg-ink-100 px-1">APP_SECRET</code> — broker host/port stay in the
         config header. SoftAP only asks for home Wi‑Fi.
       </p>

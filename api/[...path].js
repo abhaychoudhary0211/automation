@@ -415,10 +415,10 @@ export default async function handler(req, res) {
         const patch = body.state && typeof body.state === 'object' ? body.state : body
         const t = Date.now()
         const nextState = { ...(device.state || {}), ...patch }
+        // Presence/lastSeenAt come from MQTT only — toggles must not fake "online"
         await db.collection('devices').doc(String(deviceId)).update({
           state: nextState,
           updatedAt: t,
-          lastSeenAt: t,
         })
         await db.collection('deviceCommands').add({
           homeId: device.homeId,
@@ -437,11 +437,10 @@ export default async function handler(req, res) {
           meta: { deviceId: String(deviceId), patch },
         })
 
-        // Best-effort: kick the MQTT bridge (non-blocking). Safe no-op if MQTT unset.
         void kickMqttBridge()
 
         return send(res, 200, {
-          device: { ...device, state: nextState, updatedAt: t, lastSeenAt: t },
+          device: { ...device, state: nextState, updatedAt: t },
         })
       }
 
@@ -469,10 +468,10 @@ export default async function handler(req, res) {
           roomId: body.roomId,
           name: String(body.name).trim(),
           type: body.type,
-          status: 'online',
+          status: 'offline',
           state,
           mqttTopic,
-          lastSeenAt: t,
+          lastSeenAt: null,
           createdAt: t,
           updatedAt: t,
         }

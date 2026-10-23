@@ -137,21 +137,11 @@ export async function processPendingCommands(limit = 25) {
   return { processed: snap.size, sent, failed, results }
 }
 
-/** Fire-and-forget flush (after device toggle). */
+/** Fire-and-forget flush (after device toggle). Prefers in-process publish. */
 export function kickMqttBridge(): void {
-  const token = process.env.MQTT_BRIDGE_TOKEN?.trim()
-  const broker = process.env.MQTT_BROKER_URL?.trim()
-  if (!token || !broker) return
-
-  const host = process.env.APP_BASE_URL || 'http://127.0.0.1:8787'
-  void fetch(`${host}/api/mqtt-bridge`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-  }).catch(() => {
-    /* bridge may be busy; manual POST can retry */
+  if (!isMqttConfigured()) return
+  void processPendingCommands(25).catch((e) => {
+    console.error('[mqtt-bridge] kick', e instanceof Error ? e.message : e)
   })
 }
 

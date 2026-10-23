@@ -81,10 +81,11 @@ export async function createDevice(
     roomId: data.roomId,
     name: data.name,
     type: data.type,
-    status: 'online',
+    // Online only after ESP publishes `{mqttTopic}/status` = online (mqtt-worker)
+    status: 'offline',
     state,
     mqttTopic,
-    lastSeenAt: t,
+    lastSeenAt: null as number | null,
     createdAt: t,
     updatedAt: t,
   }
@@ -109,13 +110,12 @@ export async function updateDeviceState(
   const prevState = (device.state as Record<string, unknown>) ?? {}
   const nextState = { ...prevState, ...patch }
 
+  // Do not bump lastSeenAt / status here — only MQTT presence means hardware is online
   await getAdminDb().collection('devices').doc(deviceId).update({
     state: nextState,
     updatedAt: t,
-    lastSeenAt: t,
   })
 
-  // Queue for future MQTT bridge — not claimed as working until broker is configured.
   await getAdminDb().collection('deviceCommands').add({
     homeId: device.homeId,
     deviceId,
@@ -134,7 +134,6 @@ export async function updateDeviceState(
     meta: { deviceId, patch },
   })
 
-  // Best-effort: flush pending commands to local/VPS broker
   const { kickMqttBridge } = await import('./mqttBridge')
   kickMqttBridge()
 
@@ -143,7 +142,6 @@ export async function updateDeviceState(
     ...device,
     state: nextState,
     updatedAt: t,
-    lastSeenAt: t,
   }
 }
 

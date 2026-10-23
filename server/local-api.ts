@@ -121,4 +121,14 @@ server.listen(PORT, () => {
       '[nexus-api] Missing FIREBASE_SERVICE_ACCOUNT_PATH or FIREBASE_SERVICE_ACCOUNT_JSON — /api/health will report missing config.',
     )
   }
+  // Live Online/Offline + command flush (same process as local API)
+  if (process.env.MQTT_BROKER_URL?.trim() && process.env.MQTT_PASSWORD?.trim()) {
+    void import('./lib/mqttPresence')
+      .then(({ startMqttWorker }) => startMqttWorker())
+      .catch((e) => console.warn('[nexus-api] mqtt-worker failed to start', e))
+  } else {
+    console.warn(
+      '[nexus-api] MQTT not configured — devices stay offline until mqtt-worker / MQTT_* env is set.',
+    )
+  }
 })
