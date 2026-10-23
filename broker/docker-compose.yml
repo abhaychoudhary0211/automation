@@ -1,0 +1,32 @@
+# Local MQTT broker for Nexus Home (dev / lab only).
+# Production: use HiveMQ Cloud / EMQX / a VPS — not Vercel.
+#
+# Start:  docker compose up -d
+# Stop:   docker compose down
+#
+# App .env (local):
+#   MQTT_BROKER_URL=mqtt://127.0.0.1:1883
+#   MQTT_USERNAME=nexus
+#   MQTT_PASSWORD=nexus-dev-pass
+#   MQTT_BRIDGE_TOKEN=dev-bridge-token-change-me
+#
+# ESP32 on the same Wi‑Fi: use your PC's LAN IP, e.g. mqtt://192.168.1.10:1883
+# (plain mqtt — OK for lab; use mqtts on a real server)
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: nexus-mosquitto
+    ports:
+      - '1883:1883'
+      - '9001:9001'
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./passwd:/mosquitto/config/passwd:ro
+      - mosquitto-data:/mosquitto/data
+      - mosquitto-log:/mosquitto/log
+    restart: unless-stopped
+
+volumes:
+  mosquitto-data:
+  mosquitto-log:

@@ -12,17 +12,35 @@ Dashboard toggle → Firestore deviceCommands (pending)
                        ESP32
 ```
 
-## 1. Create a TLS MQTT broker (HiveMQ Cloud free tier)
+## 1. Create a broker (you have options)
+
+**You create the broker** — Nexus only connects to it. It cannot run *on* Vercel.
+
+| Option | When to use |
+|--------|-------------|
+| **Local Mosquitto (Docker)** | Lab test on your PC / ESP32 on same Wi‑Fi → [`broker/README.md`](../broker/README.md) |
+| **HiveMQ Cloud (free)** | Live site on Vercel talking to ESP32 at home over the internet |
+| **VPS Mosquitto** | Full control + your own TLS certs |
+
+### HiveMQ Cloud (internet)
 
 1. Sign up at [HiveMQ Cloud](https://www.hivemq.com/mqtt-cloud-broker/).
 2. Create a cluster → copy the **hostname** (e.g. `xxxx.s1.eu.hivemq.cloud`).
 3. Create an MQTT **username + password**.
-4. Broker URL for Nexus:
+4. Broker URL:
    ```text
    mqtts://xxxx.s1.eu.hivemq.cloud:8883
    ```
 
-(Any TLS MQTT broker works the same way: EMQX Cloud, Mosquitto on a VPS with certs, etc.)
+### Local Docker (lab)
+
+```powershell
+cd broker
+docker run --rm -v ${PWD}:/mosquitto/config eclipse-mosquitto:2 mosquitto_passwd -c -b /mosquitto/config/passwd nexus nexus-dev-pass
+docker compose up -d
+```
+
+Then set `MQTT_BROKER_URL=mqtt://127.0.0.1:1883` (details in `broker/README.md`).
 
 ## 2. Server env vars (never `VITE_`)
 
