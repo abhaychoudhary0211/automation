@@ -43,8 +43,8 @@ export function ZeroCodeWizard({
   const [selected, setSelected] = useState<Set<string>>(() => new Set(initialDeviceIds))
   const [pins, setPins] = useState<Record<string, string>>({})
   const [broker, setBroker] = useState(loadBroker)
-  const [wifiSsid, setWifiSsid] = useState('')
-  const [wifiPass, setWifiPass] = useState('')
+  const [apSsid, setApSsid] = useState('Nexus-Setup')
+  const [apPass, setApPass] = useState('nexus1234')
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -116,6 +116,12 @@ export function ZeroCodeWizard({
 
   function handleDownload() {
     setError(null)
+    const name = apSsid.trim() || 'Nexus-Setup'
+    const pass = apPass.length >= 8 ? apPass : 'nexus1234'
+    if (apPass.length > 0 && apPass.length < 8) {
+      setError('ESP hotspot password must be at least 8 characters (or leave blank for default).')
+      return
+    }
     try {
       const code = generateBoardIno({
         boardLabel: roomName,
@@ -124,8 +130,8 @@ export function ZeroCodeWizard({
           relayPin: Number(pins[d.id]),
         })),
         broker,
-        wifiSsid: wifiSsid.trim() || 'YOUR_WIFI_SSID',
-        wifiPass: wifiPass || 'YOUR_WIFI_PASSWORD',
+        apSsid: name,
+        apPass: pass,
       })
       downloadIno(boardInoFilename(roomName), code)
       onDone?.()
@@ -137,9 +143,9 @@ export function ZeroCodeWizard({
   return (
     <div className="space-y-4">
       <p className="text-sm text-ink-500">
-        Pick devices → assign relay GPIOs → enter Wi‑Fi → download one{' '}
-        <code className="rounded bg-ink-100 px-1">.ino</code> for the ESP board. Broker settings
-        come from <strong>Credentials</strong>.
+        Pick devices → GPIOs → set the ESP setup hotspot → download. Phone joins that hotspot,
+        opens <code className="rounded bg-ink-100 px-1">192.168.4.1</code>, picks home Wi‑Fi, then
+        Nexus app controls GPIOs over MQTT (Credentials).
       </p>
 
       <ol className="flex flex-wrap gap-2 text-xs font-semibold">
@@ -246,36 +252,45 @@ export function ZeroCodeWizard({
 
       {step === 3 && (
         <div className="space-y-3">
+          <p className="rounded-xl bg-brand-50/80 px-3 py-2 text-xs leading-relaxed text-brand-900">
+            <strong>How setup works</strong>
+            <br />
+            1. Flash ESP → it creates a hotspot (name/password below).
+            <br />
+            2. Phone joins that hotspot → browser{' '}
+            <code className="rounded bg-white/80 px-1">http://192.168.4.1</code> (Nexus setup page
+            on the ESP — phones can’t open the live website while on the hotspot).
+            <br />
+            3. Select your internet router SSID + password → <strong>Upload</strong>.
+            <br />
+            4. Phone back to home Wi‑Fi → open Nexus Home → toggle devices (MQTT → GPIO).
+          </p>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block text-xs font-semibold uppercase tracking-wide text-ink-400">
-              Wi‑Fi name
+              ESP hotspot name (SoftAP)
               <input
                 className="mt-1 w-full rounded-xl border border-ink-200 px-3 py-2 text-sm font-normal normal-case text-ink-800"
-                value={wifiSsid}
-                onChange={(e) => setWifiSsid(e.target.value)}
+                value={apSsid}
+                onChange={(e) => setApSsid(e.target.value)}
+                placeholder="Nexus-Setup"
                 autoComplete="off"
               />
             </label>
             <label className="block text-xs font-semibold uppercase tracking-wide text-ink-400">
-              Wi‑Fi password
+              ESP hotspot password (min 8)
               <input
                 type="password"
                 className="mt-1 w-full rounded-xl border border-ink-200 px-3 py-2 text-sm font-normal normal-case text-ink-800"
-                value={wifiPass}
-                onChange={(e) => setWifiPass(e.target.value)}
+                value={apPass}
+                onChange={(e) => setApPass(e.target.value)}
+                placeholder="nexus1234"
                 autoComplete="off"
               />
             </label>
           </div>
-          <p className="text-[11px] text-ink-400">
-            Wi‑Fi is optional — leave blank and edit in the .ino later. Values are not uploaded to
-            any server.
-          </p>
           <p className="rounded-xl bg-ink-50 px-3 py-2 text-xs text-ink-600">
-            Broker: <code>{broker.host}:{broker.port}</code>
-            {broker.useTls ? ' (TLS)' : ''} · user <code>{broker.username}</code>
-            {' — '}
-            change under Credentials if needed.
+            MQTT broker (Credentials): <code>{broker.host}:{broker.port}</code>
+            {broker.useTls ? ' TLS' : ''} · <code>{broker.username}</code>
           </p>
           <div className="flex justify-between gap-2">
             <Button type="button" variant="secondary" onClick={() => setStep(2)}>

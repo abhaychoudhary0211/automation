@@ -26,18 +26,27 @@ export function deviceTopic(device: Device): string {
 }
 
 /**
- * One ESP board, many relays. Wi‑Fi baked in at download time.
- * Uses MQTT topics from Nexus devices (not a third-party cloud SDK).
+ * SoftAP setup portal + MQTT GPIO control.
+ *
+ * Flow: phone joins AP_SSID → open http://192.168.4.1 → pick home Wi‑Fi → Upload
+ * → ESP joins router → MQTT → Nexus dashboard toggles relays.
+ *
+ * Note: while on the ESP hotspot the phone has no internet, so the setup page is
+ * served by the ESP (Nexus-styled). After Upload, use the real Nexus site on home Wi‑Fi.
  */
 export function generateBoardIno(opts: {
   boardLabel: string
   pins: ZeroCodeDevicePin[]
   broker: FirmwareBrokerConfig
-  wifiSsid: string
-  wifiPass: string
+  /** SoftAP the phone joins for setup (not the home router). */
+  apSsid: string
+  apPass: string
 }): string {
-  const { boardLabel, pins, broker, wifiSsid, wifiPass } = opts
+  const { boardLabel, pins, broker, apSsid, apPass } = opts
   if (!pins.length) throw new Error('Select at least one device')
+
+  const softAp = (apSsid.trim() || 'Nexus-Setup').slice(0, 32)
+  const softApPass = apPass.length >= 8 ? apPass : 'nexus1234'
 
   const deviceBlocks = pins
     .map((p, i) => {
@@ -54,6 +63,7 @@ bool powerOn_${n} = false;`
     .map((_, i) => {
       const n = i + 1
       return `void publishState_${n}() {
+  if (!mqtt.connected()) return;
   StaticJsonDocument<128> doc;
   doc["power"] = powerOn_${n};
   char buf[128];
@@ -81,7 +91,9 @@ void applyPower_${n}(bool on) {
     })
     .join('\n')
 
-  const pinModes = pins.map((_, i) => `  pinMode(RELAYPIN_${i + 1}, OUTPUT);\n  applyPower_${i + 1}(false);`).join('\n')
+  const pinModes = pins
+    .map((_, i) => `  pinMode(RELAYPIN_${i + 1}, OUTPUT);\n  applyPower_${i + 1}(false);`)
+    .join('\n')
 
   const subscribes = pins
     .map((_, i) => {
@@ -92,7 +104,6 @@ void applyPower_${n}(bool on) {
       mqtt.publish(stT.c_str(), "online", true);
       mqtt.subscribe(setT.c_str(), 1);
       publishState_${n}();
-      Serial.printf("[mqtt] sub %s\\n", setT.c_str());
     }`
     })
     .join('\n')
@@ -100,22 +111,33 @@ void applyPower_${n}(bool on) {
   const lwtTopic = `${deviceTopic(pins[0].device)}/status`
 
   return `/**
- * Nexus Home — Zero Code board firmware
+ * Nexus Home — Zero Code (SoftAP setup + MQTT)
  * Board: ${escapeC(boardLabel)}
  * Devices: ${pins.map((p) => p.device.name).join(', ')}
  *
- * Nexus Zero Code — MQTT broker from Credentials.
- * Flash: Arduino IDE → ESP32 + PubSubClient + ArduinoJson.
+ * SETUP
+ * 1) Flash this sketch (PubSubClient + ArduinoJson).
+ * 2) Phone Wi‑Fi → join "${escapeC(softAp)}" / pass "${escapeC(softApPass)}"
+ * 3) Browser → http://192.168.4.1  (Nexus setup page on the ESP)
+ * 4) Pick your home router SSID + password → Upload
+ * 5) Phone back to home Wi‑Fi → open Nexus Home app → toggle devices
+ *
+ * Hold BOOT ~3s after boot to clear saved Wi‑Fi and re-open setup.
  */
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <WebServer.h>
+#include <DNSServer.h>
+#include <Preferences.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 
-#define WIFI_SSID   "${escapeC(wifiSsid)}"
-#define WIFI_PASS   "${escapeC(wifiPass)}"
+// SoftAP (phone connects here for setup — NOT your home router)
+const char* AP_SSID = "${escapeC(softAp)}";
+const char* AP_PASS = "${escapeC(softApPass)}";
 
+// MQTT (from Nexus Credentials)
 const bool USE_TLS = ${broker.useTls ? 'true' : 'false'};
 const char* MQTT_HOST = "${escapeC(broker.host)}";
 const uint16_t MQTT_PORT = ${broker.port};
@@ -125,16 +147,22 @@ const char* MQTT_LWT = "${escapeC(lwtTopic)}";
 
 ${deviceBlocks}
 
+Preferences prefs;
+WebServer server(80);
+DNSServer dnsServer;
 WiFiClient wifiClientPlain;
 WiFiClientSecure wifiClientTls;
 PubSubClient mqtt;
 
+bool portalMode = false;
+String savedSsid;
+String savedPass;
+
+void startPortal(); // forward decl (used by handleSave)
+
 ${applyFns}
 
 void onMessage(char* topic, byte* payload, unsigned int length) {
-  Serial.printf("[mqtt] %s ← ", topic);
-  for (unsigned int i = 0; i < length; i++) Serial.write(payload[i]);
-  Serial.println();
   StaticJsonDocument<256> doc;
   if (deserializeJson(doc, payload, length)) return;
 ${onMessageBody}
@@ -143,36 +171,171 @@ ${onMessageBody}
 void ensureMqtt() {
   while (!mqtt.connected()) {
     String clientId = String("nexus-board-") + String((uint32_t)ESP.getEfuseMac(), HEX);
-    Serial.printf("[mqtt] connecting %s:%u...\\n", MQTT_HOST, MQTT_PORT);
+    Serial.printf("[mqtt] %s:%u...\\n", MQTT_HOST, MQTT_PORT);
     if (mqtt.connect(clientId.c_str(), MQTT_USER, MQTT_PASS_MQTT, MQTT_LWT, 1, true, "offline")) {
 ${subscribes}
-      Serial.println("[mqtt] ok");
+      Serial.println("[mqtt] ok — Nexus can control GPIOs");
     } else {
-      Serial.printf("[mqtt] failed rc=%d\\n", mqtt.state());
-      delay(2000);
+      Serial.printf("[mqtt] fail rc=%d\\n", mqtt.state());
+      delay(2500);
     }
   }
 }
 
-void setupWiFi() {
-  Serial.printf("[wifi] Connecting");
+bool connectHomeWifi(const String& ssid, const String& pass, uint32_t timeoutMs = 25000) {
   WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  while (WiFi.status() != WL_CONNECTED) {
+  WiFi.disconnect(true, true);
+  delay(200);
+  WiFi.begin(ssid.c_str(), pass.c_str());
+  uint32_t start = millis();
+  Serial.printf("[wifi] joining %s", ssid.c_str());
+  while (WiFi.status() != WL_CONNECTED && millis() - start < timeoutMs) {
+    delay(400);
     Serial.print(".");
-    delay(250);
   }
-  Serial.printf("\\n[wifi] IP %s\\n", WiFi.localIP().toString().c_str());
+  Serial.println();
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.printf("[wifi] ok %s\\n", WiFi.localIP().toString().c_str());
+    return true;
+  }
+  Serial.println("[wifi] failed");
+  return false;
 }
 
-void setup() {
-  Serial.begin(115200);
+String htmlEscape(const String& s) {
+  String o;
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == '&') o += "&amp;";
+    else if (c == '<') o += "&lt;";
+    else if (c == '>') o += "&gt;";
+    else if (c == '"') o += "&quot;";
+    else o += c;
+  }
+  return o;
+}
+
+String buildPortalPage() {
+  int n = WiFi.scanNetworks();
+  String opts;
+  for (int i = 0; i < n; i++) {
+    String ssid = WiFi.SSID(i);
+    if (!ssid.length()) continue;
+    opts += "<option value=\\"" + htmlEscape(ssid) + "\\">" + htmlEscape(ssid) +
+            " (" + String(WiFi.RSSI(i)) + " dBm)</option>";
+  }
+  if (!opts.length()) opts = "<option value=\\"\\">No networks found — refresh</option>";
+
+  String page;
+  page += "<!DOCTYPE html><html><head><meta charset=utf-8>";
+  page += "<meta name=viewport content=\\"width=device-width,initial-scale=1\\">";
+  page += "<title>Nexus Home Setup</title><style>";
+  page += "body{font-family:system-ui,sans-serif;background:#f4f7f6;margin:0;padding:24px;color:#122}";
+  page += ".card{max-width:420px;margin:0 auto;background:#fff;border-radius:16px;padding:24px;";
+  page += "box-shadow:0 8px 30px rgba(0,0,0,.08)}";
+  page += "h1{font-size:1.4rem;margin:0 0 4px;color:#0d6b5c}";
+  page += "p{color:#567;font-size:.9rem;line-height:1.45}";
+  page += "label{display:block;font-size:.7rem;font-weight:700;letter-spacing:.04em;";
+  page += "text-transform:uppercase;color:#789;margin:14px 0 6px}";
+  page += "select,input{width:100%;box-sizing:border-box;padding:12px;border:1px solid #cde;";
+  page += "border-radius:12px;font-size:1rem;background:#f8fbfa}";
+  page += "button{margin-top:18px;width:100%;padding:14px;border:0;border-radius:12px;";
+  page += "background:#0d6b5c;color:#fff;font-weight:700;font-size:1rem}";
+  page += ".hint{font-size:.75rem;color:#89a;margin-top:12px}";
+  page += "</style></head><body><div class=card>";
+  page += "<h1>Nexus Home</h1>";
+  page += "<p>Connect this ESP32 to your internet Wi‑Fi. After Upload, join that same Wi‑Fi "
+          "on your phone and open the Nexus Home app to control devices.</p>";
+  page += "<form method=POST action=/save>";
+  page += "<label>Internet Wi‑Fi (SSID)</label><select name=ssid required>" + opts + "</select>";
+  page += "<label>Password</label><input type=password name=pass placeholder=\\"Router password\\">";
+  page += "<button type=submit>Upload</button></form>";
+  page += "<p class=hint>Setup hotspot: ${escapeC(softAp)} · Portal IP 192.168.4.1</p>";
+  page += "</div></body></html>";
+  return page;
+}
+
+void handleRoot() { server.send(200, "text/html", buildPortalPage()); }
+void handleRedirect() {
+  server.sendHeader("Location", "http://192.168.4.1/", true);
+  server.send(302, "text/plain", "");
+}
+
+void handleSave() {
+  if (!server.hasArg("ssid")) {
+    server.send(400, "text/plain", "ssid required");
+    return;
+  }
+  String ssid = server.arg("ssid");
+  String pass = server.hasArg("pass") ? server.arg("pass") : "";
+  server.send(200, "text/html",
+    "<!DOCTYPE html><html><body style=\\"font-family:system-ui;padding:2rem\\">"
+    "<h1>Nexus Home</h1><p>Connecting to <b>" + htmlEscape(ssid) +
+    "</b>… LED/Serial will show status. Then join that Wi‑Fi on your phone and open Nexus Home.</p>"
+    "</body></html>");
+  delay(400);
+
+  prefs.begin("nexus", false);
+  prefs.putString("ssid", ssid);
+  prefs.putString("pass", pass);
+  prefs.end();
+
+  dnsServer.stop();
+  server.stop();
+  portalMode = false;
+
+  if (connectHomeWifi(ssid, pass)) {
+    savedSsid = ssid;
+    savedPass = pass;
+  } else {
+    startPortal();
+  }
+}
+
+void startPortal() {
+  portalMode = true;
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.softAP(AP_SSID, AP_PASS);
   delay(200);
-  Serial.println("\\n[nexus] Zero Code board boot");
-${pinModes}
-  setupWiFi();
+  IPAddress ip = WiFi.softAPIP();
+  Serial.printf("[portal] SoftAP %s  open http://%s\\n", AP_SSID, ip.toString().c_str());
+
+  dnsServer.start(53, "*", ip);
+  server.on("/", HTTP_GET, handleRoot);
+  server.on("/save", HTTP_POST, handleSave);
+  server.on("/generate_204", handleRedirect);      // Android captive
+  server.on("/hotspot-detect.html", handleRedirect); // Apple
+  server.onNotFound(handleRedirect);
+  server.begin();
+}
+
+void loadSavedWifi() {
+  prefs.begin("nexus", true);
+  savedSsid = prefs.getString("ssid", "");
+  savedPass = prefs.getString("pass", "");
+  prefs.end();
+}
+
+void clearSavedWifi() {
+  prefs.begin("nexus", false);
+  prefs.clear();
+  prefs.end();
+  savedSsid = "";
+  savedPass = "";
+  Serial.println("[wifi] credentials cleared");
+}
+
+void checkBootClear() {
+  // Hold BOOT (GPIO0) low ~3s to factory-reset Wi‑Fi
+  pinMode(0, INPUT_PULLUP);
+  uint32_t t0 = millis();
+  while (digitalRead(0) == LOW && millis() - t0 < 3500) delay(10);
+  if (millis() - t0 >= 3000) {
+    clearSavedWifi();
+  }
+}
+
+void setupMqttClient() {
   if (USE_TLS) {
     wifiClientTls.setInsecure();
     mqtt.setClient(wifiClientTls);
@@ -184,14 +347,40 @@ ${pinModes}
   mqtt.setBufferSize(512);
 }
 
+void setup() {
+  Serial.begin(115200);
+  delay(300);
+  Serial.println("\\n[nexus] Zero Code SoftAP boot");
+${pinModes}
+  checkBootClear();
+  loadSavedWifi();
+  setupMqttClient();
+
+  if (savedSsid.length() && connectHomeWifi(savedSsid, savedPass)) {
+    portalMode = false;
+  } else {
+    startPortal();
+  }
+}
+
 void loop() {
+  if (portalMode) {
+    dnsServer.processNextRequest();
+    server.handleClient();
+    return;
+  }
+  if (WiFi.status() != WL_CONNECTED) {
+    if (savedSsid.length()) connectHomeWifi(savedSsid, savedPass, 12000);
+    else startPortal();
+    return;
+  }
   if (!mqtt.connected()) ensureMqtt();
   mqtt.loop();
 }
 `
 }
 
-/** @deprecated single-device helper — prefer generateBoardIno */
+/** @deprecated single-device helper */
 export function generateDeviceIno(
   device: Device,
   broker: FirmwareBrokerConfig,
@@ -204,8 +393,8 @@ export function generateDeviceIno(
     boardLabel: roomName ? `${roomName} / ${device.name}` : device.name,
     pins: [{ device, relayPin }],
     broker,
-    wifiSsid,
-    wifiPass,
+    apSsid: 'Nexus-Setup',
+    apPass: 'nexus1234',
   })
 }
 

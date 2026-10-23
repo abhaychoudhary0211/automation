@@ -1,26 +1,19 @@
 # ESP32 firmware (Nexus Home)
 
-**Source code:** [`esp32_nexus_device/esp32_nexus_device.ino`](./esp32_nexus_device/esp32_nexus_device.ino)
+Zero Code downloads from the **Devices** page include SoftAP Wi‑Fi setup + MQTT GPIO control.
 
-This is the only device firmware in the repo. Edit Wi‑Fi / broker / topic at the top of that file, then flash with Arduino IDE or PlatformIO.
+## User setup flow
 
-## Libraries
+1. Flash the downloaded `.ino` (libraries: **PubSubClient**, **ArduinoJson**).
+2. Phone joins the ESP hotspot (default `Nexus-Setup` / `nexus1234` — set in Zero Code step 3).
+3. Open **http://192.168.4.1** → Nexus-styled page on the ESP.
+4. Pick home router SSID + password → **Upload**.
+5. Phone returns to home Wi‑Fi → open Nexus Home (Vercel/local) → toggle devices.
 
-- PubSubClient  
-- ArduinoJson  
+While on the ESP hotspot there is **no internet**, so the live Nexus website cannot load. The setup UI is served by the ESP itself. After Upload, control goes through MQTT to your broker (Credentials).
 
-## Lab (real hardware on your Wi‑Fi, before VPS)
+Hold **BOOT** ~3 seconds after power-on to clear saved Wi‑Fi and re-open the portal.
 
-1. PC: `npm run dev:lab` (MQTT on port **1883**)  
-2. Windows: `ipconfig` → note IPv4 (e.g. `192.168.1.10`)  
-3. In the `.ino`: `USE_TLS = false`, `MQTT_PORT = 1883`, `MQTT_HOST = <PC IP>`, user/pass `nexus` / `nexus-dev-pass`  
-4. Paste `mqttTopic` from Nexus **Settings** (no `/set`)  
-5. Flash ESP32, Serial Monitor **115200**  
-6. Toggle the device in the dashboard → Serial should show `[mqtt] …/set` and relay GPIO changes  
+## Template in repo
 
-Allow port **1883** in Windows Firewall if the ESP32 cannot connect.
-
-## Production (after Mosquitto on VPS)
-
-- `USE_TLS = true`, port **8883**, host `mqtt.yourdomain.com`  
-- Same username/password as Mosquitto / Vercel `MQTT_*`  
+`esp32_nexus_device/esp32_nexus_device.ino` is a simpler lab sketch. Prefer **Devices → Zero Code** for SoftAP + multi-relay boards.
