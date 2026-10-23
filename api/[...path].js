@@ -13,6 +13,27 @@ function send(res, status, body) {
   res.end(JSON.stringify(body))
 }
 
+/** Fire-and-forget POST to /api/mqtt-bridge when MQTT is configured. */
+function kickMqttBridge() {
+  const token = process.env.MQTT_BRIDGE_TOKEN?.trim()
+  const broker = process.env.MQTT_BROKER_URL?.trim()
+  if (!token || !broker) return
+
+  const host = process.env.VERCEL_URL
+    ? `https://${process.env.VERCEL_URL}`
+    : process.env.APP_BASE_URL || 'http://127.0.0.1:8787'
+
+  fetch(`${host}/api/mqtt-bridge`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+  }).catch(() => {
+    /* bridge may be down; cron/manual POST can retry */
+  })
+}
+
 function getPathSegments(req) {
   const raw = req.query?.path
   if (Array.isArray(raw)) return raw.map(String)
@@ -269,6 +290,10 @@ export default async function handler(req, res) {
           message: `Updated “${device.name || 'device'}”`,
           meta: { deviceId: String(deviceId), patch },
         })
+
+        // Best-effort: kick the MQTT bridge (non-blocking). Safe no-op if MQTT unset.
+        void kickMqttBridge()
+
         return send(res, 200, {
           device: { ...device, state: nextState, updatedAt: t, lastSeenAt: t },
         })

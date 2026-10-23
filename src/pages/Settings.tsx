@@ -169,8 +169,9 @@ export function Settings() {
           <h2 className="font-display text-base font-semibold text-ink-900">ESP32 / MQTT topics</h2>
         </div>
         <p className="mb-3 text-sm text-ink-500">
-          Turning devices on/off in the dashboard updates the cloud and queues a command. An ESP32
-          only moves when a TLS MQTT broker + server bridge are configured (not active yet).
+          Toggles update Firestore and queue MQTT commands. Configure a TLS broker, set{' '}
+          <code className="rounded bg-ink-100 px-1">MQTT_*</code> on Vercel, flash the ESP32 sketch,
+          then verify — see <code className="rounded bg-ink-100 px-1">docs/MQTT.md</code>.
         </p>
         {devices.length === 0 ? (
           <p className="text-sm text-ink-400">Add devices on the Dashboard first.</p>

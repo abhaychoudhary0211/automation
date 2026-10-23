@@ -1,70 +1,97 @@
-# ESP32 + Secure MQTT Architecture
+# ESP32 + Secure MQTT
 
-**Status: not enabled / not tested in this project yet.** Do not claim MQTT or ESP32 remote control works until broker env vars are set and `api/mqtt-bridge.ts` is implemented and verified.
-
-Nexus Home keeps **broker credentials off the browser**. Authorized app data goes through Clerk-verified `/api` + Firebase Admin. Hardware control would go through a separate MQTT bridge.
+**Status:** Bridge code is implemented (`api/mqtt-bridge.js`). Hardware control is only real after you configure a broker, add env vars, flash the ESP32, and verify a toggle.
 
 ```
-┌─────────────┐     Clerk JWT      ┌──────────────┐
-│  React app  │ ─────────────────► │  Firestore   │
-│  (Vercel)   │  device state +    │  homes/rooms │
-└─────────────┘  deviceCommands    │  devices/... │
-                                   └──────┬───────┘
-                                          │ Admin SDK (server only)
-                                   ┌──────▼───────┐
-                                   │ MQTT bridge  │  MQTT_USERNAME /
-                                   │ /api/...     │  MQTT_PASSWORD (TLS)
-                                   └──────┬───────┘
-                                          │ mqtts://
-                                   ┌──────▼───────┐
-                                   │  MQTT broker │
-                                   └──────┬───────┘
-                                          │
-                                   ┌──────▼───────┐
-                                   │    ESP32     │
-                                   └──────────────┘
+Dashboard toggle → Firestore deviceCommands (pending)
+                         ↓
+              POST /api/mqtt-bridge  (or Vercel cron)
+                         ↓
+              MQTT publish  {mqttTopic}/set
+                         ↓
+                       ESP32
 ```
 
-## Topic convention
+## 1. Create a TLS MQTT broker (HiveMQ Cloud free tier)
+
+1. Sign up at [HiveMQ Cloud](https://www.hivemq.com/mqtt-cloud-broker/).
+2. Create a cluster → copy the **hostname** (e.g. `xxxx.s1.eu.hivemq.cloud`).
+3. Create an MQTT **username + password**.
+4. Broker URL for Nexus:
+   ```text
+   mqtts://xxxx.s1.eu.hivemq.cloud:8883
+   ```
+
+(Any TLS MQTT broker works the same way: EMQX Cloud, Mosquitto on a VPS with certs, etc.)
+
+## 2. Server env vars (never `VITE_`)
+
+Local `.env` **and** Vercel → Environment Variables (Production + Preview):
+
+| Variable | Example |
+|----------|---------|
+| `MQTT_BROKER_URL` | `mqtts://xxxx.s1.eu.hivemq.cloud:8883` |
+| `MQTT_USERNAME` | from broker |
+| `MQTT_PASSWORD` | from broker |
+| `MQTT_BRIDGE_TOKEN` | long random secret (you invent), e.g. `openssl rand -hex 24` |
+
+Also keep `FIREBASE_SERVICE_ACCOUNT_JSON` / path as already configured.
+
+Redeploy Vercel after adding vars.
+
+## 3. Flush commands (bridge)
+
+**Status:**
+```bash
+curl https://automation-nexus.vercel.app/api/mqtt-bridge
+```
+
+**Process pending commands:**
+```bash
+curl -X POST https://automation-nexus.vercel.app/api/mqtt-bridge ^
+  -H "Authorization: Bearer YOUR_MQTT_BRIDGE_TOKEN"
+```
+
+After a dashboard **Turn on**, the API also tries a best-effort kick of `/api/mqtt-bridge`. You can always run the POST above. Firestore `deviceCommands` should move from `pending` → `sent`.
+
+Vercel cron (hourly in `vercel.json`) is a backup; Hobby plans may limit cron frequency — manual POST / kick is the reliable path while testing.
+
+## 4. Topics (from Settings)
+
+Each device has `mqttTopic`, e.g.:
+
+```text
+homes/1CU5p2GC10evD3msqbmH/devices/5e427e2b-f6e2-4ed9-9f80-ebd8bdd5c938
+```
 
 | Direction | Topic | Payload |
 |-----------|--------|---------|
-| App → device | `homes/{homeId}/devices/{deviceId}/set` | `{ "power": true, "brightness": 80 }` |
-| Device → app | `homes/{homeId}/devices/{deviceId}/state` | `{ "power": true, "brightness": 80, "rssi": -61 }` |
-| LWT / status | `homes/{homeId}/devices/{deviceId}/status` | `"online"` / `"offline"` |
+| App → ESP32 | `{mqttTopic}/set` | `{"power":true}` |
+| ESP32 → app* | `{mqttTopic}/state` | `{"power":true}` |
+| Status / LWT | `{mqttTopic}/status` | `online` / `offline` |
 
-Store the base topic on each Firestore `devices` document as `mqttTopic` (no secrets).
+\*State feedback into Firestore is not wired yet — bridge currently **publishes set** only.
 
-## Security checklist
+## 5. ESP32 firmware
 
-1. **TLS only** (`mqtts://` on 8883) with a trusted CA on the ESP32.
-2. **Per-device credentials** or ACLs so a device can only pub/sub its own topics.
-3. **Never** put `MQTT_PASSWORD`, broker private keys, or Firebase Admin JSON in `VITE_*` vars.
-4. Deploy bridge secrets in **Vercel → Settings → Environment Variables** (Production/Preview).
-5. Firestore rules: clients can only create `deviceCommands` with `status: "pending"` for homes they own.
-6. Prefer short-lived device certs or rotating passwords provisioned out-of-band.
+Starter sketch: [`firmware/esp32_nexus_device/esp32_nexus_device.ino`](../firmware/esp32_nexus_device/esp32_nexus_device.ino)
 
-## Client flow (already implemented)
+1. Install ESP32 board support + libraries: **PubSubClient**, **ArduinoJson**.
+2. Paste Wi‑Fi, HiveMQ host/user/pass, and the device `mqttTopic` from Settings.
+3. Wire a relay to `RELAY_PIN`.
+4. Flash, open Serial if needed, then toggle the device in Nexus and run the bridge POST.
 
-1. User toggles a device in the dashboard.
-2. App updates `devices/{id}.state` in Firestore (optimistic UI).
-3. App adds `deviceCommands/{id}` with `{ ownerId, homeId, deviceId, mqttTopic, payload, status: "pending" }`.
-4. Bridge (future) publishes to MQTT and updates command status.
+## Security
 
-## ESP32 sketch (pseudocode)
+- TLS (`mqtts://` :8883) only in production.
+- Never put MQTT passwords in `VITE_*` or commit them.
+- Protect `/api/mqtt-bridge` POST with `MQTT_BRIDGE_TOKEN`.
+- Prefer broker ACLs so each device user can only access its topic prefix.
 
-```cpp
-// Use WiFi + PubSubClient or esp-mqtt with TLS
-// mqttUser / mqttPass from NVS provisioning — not hardcoded in public repos
-subscribe(mqttTopic + "/set");
-onMessage -> apply relays/PWM -> publish state
-setWill(mqttTopic + "/status", "offline");
-publish(mqttTopic + "/status", "online", retained);
-```
+## Verify checklist
 
-## Enabling the bridge
-
-1. Add server env vars from `.env.example` (non-`VITE_` section).
-2. `npm i mqtt firebase-admin @vercel/node` when you implement publishing.
-3. Complete `api/mqtt-bridge.ts` using Admin SDK + `mqtt.connect(MQTT_BROKER_URL, { username, password, protocol: 'mqtts' })`.
-4. Optionally run on a schedule (`vercel.json` cron) or Cloud Function on `deviceCommands` create.
+- [ ] `GET /api/mqtt-bridge` → `configured: true`
+- [ ] Toggle device in app → new `deviceCommands` doc `pending`
+- [ ] `POST /api/mqtt-bridge` with bearer token → `sent: 1`
+- [ ] ESP32 receives `/set` and relay clicks
+- [ ] Only then claim hardware control works

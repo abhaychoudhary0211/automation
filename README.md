@@ -46,7 +46,16 @@ Details: [`docs/FIREBASE_CLERK.md`](docs/FIREBASE_CLERK.md)
 | `npm run dev:all` | API + Vite together |
 | `npm run build` | Production client build |
 
-## Deploy (next step)
+## MQTT / ESP32 (hardware)
+
+Cloud toggles already queue `deviceCommands`. To move relays:
+
+1. Create a TLS broker (e.g. HiveMQ Cloud) — see [`docs/MQTT.md`](docs/MQTT.md)
+2. Set `MQTT_BROKER_URL`, `MQTT_USERNAME`, `MQTT_PASSWORD`, `MQTT_BRIDGE_TOKEN` on Vercel
+3. Flash [`firmware/esp32_nexus_device`](firmware/esp32_nexus_device/esp32_nexus_device.ino)
+4. Toggle a device + `POST /api/mqtt-bridge` with the bearer token
+
+## Deploy
 
 See **[`docs/DEPLOY.md`](docs/DEPLOY.md)** for Firestore rules + Vercel env vars.
 

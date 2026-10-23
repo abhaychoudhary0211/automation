@@ -14,6 +14,13 @@ export default function handler(req, res) {
       missing.push('FIREBASE_SERVICE_ACCOUNT_JSON')
     }
 
+    const mqttConfigured = Boolean(
+      process.env.MQTT_BROKER_URL?.trim() &&
+        process.env.MQTT_USERNAME?.trim() &&
+        process.env.MQTT_PASSWORD?.trim(),
+    )
+    const mqttBridgeTokenSet = Boolean(process.env.MQTT_BRIDGE_TOKEN?.trim())
+
     res.statusCode = 200
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
     res.end(
@@ -25,9 +32,11 @@ export default function handler(req, res) {
           missing.length === 0
             ? undefined
             : 'Add missing server env vars in Vercel (Production + Preview), then Redeploy.',
-        mqttConfigured: Boolean(process.env.MQTT_BROKER_URL && process.env.MQTT_PASSWORD),
-        mqttClaim:
-          'MQTT/ESP32 control is not enabled until the bridge is configured and tested separately.',
+        mqttConfigured,
+        mqttBridgeTokenSet,
+        mqttClaim: mqttConfigured
+          ? 'MQTT env present — verify with POST /api/mqtt-bridge and ESP32 before claiming hardware works.'
+          : 'MQTT/ESP32 not configured. See docs/MQTT.md.',
       }),
     )
   } catch (e) {
