@@ -1,11 +1,11 @@
 # Run on the VPS (Ubuntu + Docker).
 # Place Let's Encrypt files so this container can read them:
-#   sudo mkdir -p /home/$USER/nexus-broker/certs
+#   sudo mkdir -p ~/nexus-broker/certs
 #   sudo cp /etc/letsencrypt/live/mqtt.YOURDOMAIN.com/fullchain.pem certs/
 #   sudo cp /etc/letsencrypt/live/mqtt.YOURDOMAIN.com/privkey.pem certs/
 #   sudo chown -R $USER:$USER certs
 #
-# Or bind-mount /etc/letsencrypt directly (adjust paths + permissions).
+# DynSec: run ./scripts/init-dynsec.sh once before first start (see docs/MQTT_DYNSEC_MIGRATION.md).
 
 services:
   mosquitto:
@@ -15,8 +15,7 @@ services:
       - '8883:8883'
     volumes:
       - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
-      - ./passwd:/mosquitto/config/passwd:ro
-      - ./acl.conf:/mosquitto/config/acl.conf:ro
+      - ./dynamic-security.json:/mosquitto/config/dynamic-security.json
       - ./certs/fullchain.pem:/mosquitto/certs/fullchain.pem:ro
       - ./certs/privkey.pem:/mosquitto/certs/privkey.pem:ro
       - mosquitto-data:/mosquitto/data

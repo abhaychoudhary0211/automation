@@ -110,15 +110,22 @@ Quick local check on the VPS:
 sudo ss -tlnp | grep 8883
 ```
 
-## 5. Vercel env (Nexus)
+## 5. Dynamic Security (automatic board users)
+
+After the one-time TLS broker is up, migrate to DynSec so Zero Code can create board MQTT users without `mosquitto_passwd`. Follow **[docs/MQTT_DYNSEC_MIGRATION.md](../docs/MQTT_DYNSEC_MIGRATION.md)** (`init-dynsec.sh` + one restart). Keep the existing **`nexus_bridge`** password.
+
+## 6. Vercel env (Nexus)
 
 Vercel → Project → Settings → Environment Variables (Production):
 
 ```text
 MQTT_BROKER_URL=mqtts://mqtt.yourdomain.com:8883
-MQTT_USERNAME=nexus
-MQTT_PASSWORD=<same MQTT_PASS as above>
+MQTT_USERNAME=nexus_bridge
+MQTT_PASSWORD=<existing bridge password — do not rotate unless wrong>
 MQTT_BRIDGE_TOKEN=<long random string>
+MQTT_DYNSEC_ADMIN_USERNAME=nexus_dynsec_admin
+MQTT_DYNSEC_ADMIN_PASSWORD=<unique — NOT the bridge password>
+MQTT_BOARD_CREDENTIALS_KEY=<long random secret>
 ```
 
 Redeploy. Then open:
@@ -136,20 +143,19 @@ curl -X POST https://automation-nexus.vercel.app/api/mqtt-bridge `
   -H "Authorization: Bearer YOUR_MQTT_BRIDGE_TOKEN"
 ```
 
-## 6. ESP32
+## 7. ESP32
 
-In `firmware/esp32_nexus_device.ino`:
+Use Zero Code (dashboard) so the sketch embeds the board MQTT user/password registered via DynSec. SoftAP is Wi‑Fi only.
 
 | Setting | Value |
 |---------|--------|
-| `MQTT_HOST` | `mqtt.yourdomain.com` |
-| `MQTT_PORT` | `8883` |
-| user / pass | same as Mosquitto |
-| topic | from Settings (no `/set`) |
+| Host / port | Burned into sketch (`mqtt.yourdomain.com:8883`) |
+| user / pass | Per-board (from provision API) — not `nexus_bridge` |
+| topics | `boards/{boardId}/{switchId}/…` |
 
-Production TLS: use NexusHome / commercial firmware `setCACert` (ISRG Root X1). Do not use `setInsecure()`.
+Production TLS: NexusHome `setCACert` (ISRG Root X1). Do not use `setInsecure()`.
 
-## 7. Cert renew → restart Mosquitto
+## 8. Cert renew → restart Mosquitto
 
 ```bash
 sudo tee /etc/letsencrypt/renewal-hooks/deploy/restart-mosquitto.sh >/dev/null <<'EOF'
@@ -174,7 +180,7 @@ Optional dry-run:
 sudo certbot renew --dry-run
 ```
 
-## 8. Optional: close HTTP after first cert
+## 9. Optional: close HTTP after first cert
 
 ```bash
 sudo ufw delete allow 80/tcp
@@ -196,4 +202,4 @@ sudo ufw status
 - Strong MQTT password ≠ SSH password  
 - Public: **8883** (+ SSH). Not 1883.  
 - Keep `MQTT_BRIDGE_TOKEN` secret  
-- Later: Mosquitto ACLs per device topic  
+- DynSec admin ≠ bridge password; never expose `MQTT_DYNSEC_*` to the browser 

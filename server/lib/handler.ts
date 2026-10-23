@@ -25,7 +25,11 @@ import {
   generateFactoryIdentity,
   provisionProductDevice,
 } from './productDevices'
-import { provisionOwnerBoard } from './boards'
+import {
+  provisionOwnerBoard,
+  revokeOwnerBoard,
+  resetOwnerBoardCredentials,
+} from './boards'
 
 export type HandlerResult = {
   status: number
@@ -270,6 +274,31 @@ export async function handleApiRequest(input: {
           if (e instanceof HttpError) return fail(e.status, e.message)
           console.error('[boards/provision]', e)
           return fail(500, e instanceof Error ? e.message : 'Board provision failed')
+        }
+      }
+
+      // Revoke / reset — query flags avoid nested /api/boards 404 on Vite+Vercel
+      if (method === 'POST' && (q('revokeBoard') === '1' || q('revokeBoard') === 'true')) {
+        const data = (body ?? {}) as { boardId?: string }
+        if (!data.boardId?.trim()) return fail(400, 'boardId is required')
+        try {
+          return ok(await revokeOwnerBoard(userId, data.boardId))
+        } catch (e) {
+          if (e instanceof HttpError) return fail(e.status, e.message)
+          return fail(500, e instanceof Error ? e.message : 'Revoke failed')
+        }
+      }
+      if (
+        method === 'POST' &&
+        (q('resetBoardCredentials') === '1' || q('resetBoardCredentials') === 'true')
+      ) {
+        const data = (body ?? {}) as { boardId?: string }
+        if (!data.boardId?.trim()) return fail(400, 'boardId is required')
+        try {
+          return ok(await resetOwnerBoardCredentials(userId, data.boardId))
+        } catch (e) {
+          if (e instanceof HttpError) return fail(e.status, e.message)
+          return fail(500, e instanceof Error ? e.message : 'Reset failed')
         }
       }
 

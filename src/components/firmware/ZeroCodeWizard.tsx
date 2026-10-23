@@ -121,7 +121,9 @@ export function ZeroCodeWizard({
       })
 
       setMosquittoHint(
-        `On VPS (do not use -c): mosquitto_passwd -b /path/to/passwd ${board.boardId} '<password from flash sketch MQTT_PASS>' then restart Mosquitto.`,
+        board.mosquitto?.autoProvisioned
+          ? `Board ${board.boardId} registered on Mosquitto automatically. Flash the sketch — SoftAP for Wi‑Fi only.`
+          : `Board ${board.boardId} provisioned. Flash the sketch with the embedded MQTT password.`,
       )
 
       const bundle = generateZeroCodeBundle({
@@ -251,9 +253,9 @@ export function ZeroCodeWizard({
       {step === 3 && (
         <div className="space-y-3">
           <p className="rounded-xl bg-brand-50/80 px-3 py-2 text-xs leading-relaxed text-brand-900">
-            Download calls <strong>board provision</strong> (Clerk session). ESP gets a unique MQTT
-            user/password burned into the sketch. SoftAP never asks for MQTT secrets. After flash,
-            add the Mosquitto user on the VPS (hint shown below) — do not rotate unrelated passwords.
+            Download calls <strong>board provision</strong> (Clerk session). The server registers a
+            unique MQTT user on Mosquitto via Dynamic Security (no SSH / mosquitto_passwd). SoftAP
+            never asks for MQTT secrets. Credentials are burned into the sketch only.
           </p>
           <fieldset className="space-y-2">
             <legend className="text-xs font-semibold uppercase tracking-wide text-ink-400">

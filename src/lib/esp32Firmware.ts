@@ -18,7 +18,7 @@ export type ZeroCodeDevicePin = {
   relayPin: number
 }
 
-/** Result of POST /api/boards/provision (mqttPassword shown once). */
+/** Result of POST /api/devices?provisionBoard=1 (mqttPassword shown once). */
 export type ProvisionedBoard = {
   boardId: string
   mqttUsername: string
@@ -31,6 +31,7 @@ export type ProvisionedBoard = {
     relayPin: number
     mqttTopic: string
   }[]
+  mosquitto?: { note?: string; autoProvisioned?: boolean }
 }
 
 export type EspChip = 'esp32' | 'esp32s3'
@@ -205,8 +206,8 @@ void applyPower_${n}(bool on) {
  *
  * Arduino: NexusHome + PubSubClient + ArduinoJson · Board → ${ideBoard}
 ${isS3 ? ' * Tools → USB CDC On Boot → Enabled if Serial blank\n' : ''} *
- * VPS (preserve other users — do NOT use -c):
- *   mosquitto_passwd -b /path/to/passwd ${escapeC(boardId)} '<MQTT_PASS below>'
+ * MQTT user registered by Nexus API (DynSec) before this sketch was generated.
+ * SoftAP is Wi‑Fi only — do not paste broker passwords into the portal.
  */
 
 #include <Arduino.h>

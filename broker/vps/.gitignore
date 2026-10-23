@@ -1,4 +1,5 @@
 passwd
+dynamic-security.json
 certs/
 *.pem
 *.key

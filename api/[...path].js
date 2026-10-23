@@ -3,7 +3,8 @@
  * Heavy deps are dynamically imported inside the handler so boot never crashes
  * before we can return JSON (unlike static imports of firebase-admin / clerk).
  *
- * Routes: /api/homes, /api/rooms, /api/devices, /api/devices/claim,
+ * Routes: /api/homes, /api/rooms, /api/devices (+ provisionBoard / revokeBoard /
+ *         resetBoardCredentials query flags), /api/devices/claim,
  *         /api/factory/identity, /api/factory/devices,
  *         /api/automations, /api/activity
  */
@@ -358,6 +359,20 @@ export default async function handler(req, res) {
         }
         if (deviceIds.length > 8) return send(res, 400, { error: 'Max 8 relays per board' })
         await requireHomeAccess(db, userId, homeId)
+
+        const {
+          isDynsecConfigured,
+          registerBoardMqttUser,
+          revokeBoardMqttUser,
+          sealBoardPassword,
+        } = await import('../server/lib/mosquittoDynsec.js')
+        if (!isDynsecConfigured()) {
+          return send(res, 503, {
+            error:
+              'MQTT Dynamic Security is not configured (MQTT_DYNSEC_ADMIN_USERNAME/PASSWORD). See docs/MQTT_DYNSEC_MIGRATION.md',
+          })
+        }
+
         const switches = []
         for (const did of deviceIds) {
           const snap = await db.collection('devices').doc(did).get()
@@ -377,22 +392,47 @@ export default async function handler(req, res) {
             relayPin: pin,
           })
         }
+
         const boardId = `nxb-${randomBytes(6).toString('hex')}`
         const mqttPassword = randomBytes(24).toString('base64url')
         const claimSecret = randomBytes(24).toString('base64url')
         const t = Date.now()
-        await db.collection('boards').doc(boardId).set({
+        const boardRef = db.collection('boards').doc(boardId)
+
+        await boardRef.set({
           boardId,
           homeId,
           ownerId: userId,
           mqttUsername: boardId,
           mqttPasswordHash: hashSecret(mqttPassword),
+          mqttPasswordSealed: sealBoardPassword(mqttPassword),
           claimSecretHash: hashSecret(claimSecret),
           switchIds: switches.map((s) => s.id),
-          status: 'provisioned',
+          status: 'pending_broker',
           createdAt: t,
           updatedAt: t,
         })
+
+        try {
+          await registerBoardMqttUser(boardId, mqttPassword)
+        } catch (e) {
+          await boardRef.update({
+            status: 'broker_failed',
+            brokerError: e instanceof Error ? e.message : String(e),
+            updatedAt: Date.now(),
+          })
+          try {
+            await revokeBoardMqttUser(boardId)
+          } catch {
+            /* best-effort */
+          }
+          return send(res, 502, {
+            error: `Mosquitto DynSec registration failed: ${
+              e instanceof Error ? e.message : String(e)
+            }`,
+          })
+        }
+
         await db.collection('productDevices').doc(boardId).set({
           deviceId: boardId,
           claimSecretHash: hashSecret(claimSecret),
@@ -409,6 +449,7 @@ export default async function handler(req, res) {
           updatedAt: t,
           claimedAt: t,
         })
+
         const relays = []
         for (const sw of switches) {
           const mqttTopic = `boards/${boardId}/${sw.id}`
@@ -425,13 +466,21 @@ export default async function handler(req, res) {
             mqttTopic,
           })
         }
+
+        await boardRef.update({
+          status: 'provisioned',
+          brokerError: null,
+          updatedAt: Date.now(),
+        })
+
         await writeActivity(db, {
           homeId,
           ownerId: userId,
           type: 'device_updated',
-          message: `Provisioned board ${boardId} (${switches.length} relays)`,
+          message: `Provisioned board ${boardId} (${switches.length} relays) via DynSec`,
           meta: { boardId, switchIds: switches.map((s) => s.id) },
         })
+
         return send(res, 201, {
           board: {
             boardId,
@@ -441,10 +490,72 @@ export default async function handler(req, res) {
             boardStatusTopic: `boards/${boardId}/status`,
             relays,
             mosquitto: {
-              note: 'On the VPS add this user without wiping others (do not use -c)',
-              commandHint: `mosquitto_passwd -b /path/to/passwd ${boardId} '<mqttPassword from this response>'`,
+              note: 'Board MQTT user registered automatically via Dynamic Security (no mosquitto_passwd).',
+              autoProvisioned: true,
             },
           },
+        })
+      }
+
+      // Revoke board MQTT access — POST /api/devices?revokeBoard=1
+      if (
+        method === 'POST' &&
+        !id &&
+        (q('revokeBoard') === '1' || q('revokeBoard') === 'true')
+      ) {
+        const boardId = String(body.boardId || '').trim()
+        if (!boardId) return send(res, 400, { error: 'boardId is required' })
+        const ref = db.collection('boards').doc(boardId)
+        const snap = await ref.get()
+        if (!snap.exists) return send(res, 404, { error: 'Board not found' })
+        const data = snap.data() || {}
+        if (String(data.ownerId) !== userId) {
+          return send(res, 403, { error: 'Not your board' })
+        }
+        const { revokeBoardMqttUser } = await import('../server/lib/mosquittoDynsec.js')
+        await revokeBoardMqttUser(boardId)
+        await ref.update({
+          status: 'revoked',
+          updatedAt: Date.now(),
+          mqttPasswordSealed: null,
+        })
+        return send(res, 200, { boardId, status: 'revoked' })
+      }
+
+      // Rotate board MQTT password — POST /api/devices?resetBoardCredentials=1
+      if (
+        method === 'POST' &&
+        !id &&
+        (q('resetBoardCredentials') === '1' || q('resetBoardCredentials') === 'true')
+      ) {
+        const boardId = String(body.boardId || '').trim()
+        if (!boardId) return send(res, 400, { error: 'boardId is required' })
+        const ref = db.collection('boards').doc(boardId)
+        const snap = await ref.get()
+        if (!snap.exists) return send(res, 404, { error: 'Board not found' })
+        const data = snap.data() || {}
+        if (String(data.ownerId) !== userId) {
+          return send(res, 403, { error: 'Not your board' })
+        }
+        if (String(data.status) === 'revoked') {
+          return send(res, 409, { error: 'Board is revoked' })
+        }
+        const { resetBoardMqttPassword, sealBoardPassword } = await import(
+          '../server/lib/mosquittoDynsec.js'
+        )
+        const mqttPassword = randomBytes(24).toString('base64url')
+        await resetBoardMqttPassword(boardId, mqttPassword)
+        await ref.update({
+          mqttPasswordHash: hashSecret(mqttPassword),
+          mqttPasswordSealed: sealBoardPassword(mqttPassword),
+          status: 'provisioned',
+          updatedAt: Date.now(),
+        })
+        return send(res, 200, {
+          boardId,
+          mqttUsername: boardId,
+          mqttPassword,
+          note: 'Flash a new Zero Code sketch with this password (or re-run provision).',
         })
       }
 

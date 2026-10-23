@@ -49,9 +49,11 @@ Local `.env` **and** Vercel → Environment Variables (Production + Preview):
 | Variable | Example |
 |----------|---------|
 | `MQTT_BROKER_URL` | `mqtts://xxxx.s1.eu.hivemq.cloud:8883` |
-| `MQTT_USERNAME` | from broker |
-| `MQTT_PASSWORD` | from broker |
+| `MQTT_USERNAME` | `nexus_bridge` (bridge only) |
+| `MQTT_PASSWORD` | bridge password |
 | `MQTT_BRIDGE_TOKEN` | long random secret (you invent), e.g. `openssl rand -hex 24` |
+| `MQTT_DYNSEC_ADMIN_USERNAME` / `PASSWORD` | DynSec admin — **not** bridge; see [MQTT_DYNSEC_MIGRATION.md](./MQTT_DYNSEC_MIGRATION.md) |
+| `MQTT_BOARD_CREDENTIALS_KEY` | optional AES key to seal board passwords in Firestore |
 
 Also keep `FIREBASE_SERVICE_ACCOUNT_JSON` / path as already configured.
 
