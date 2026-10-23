@@ -8,51 +8,42 @@ Vercel cannot host an MQTT broker. Use one of these:
 | **B. HiveMQ / EMQX free cloud** | Quick hosted broker |
 | **C. Mosquitto on a VPS** | Own broker + live Vercel site → **[VPS.md](./VPS.md)** |
 
-## A. Local broker (Docker)
+## A. Local broker (recommended first)
 
-### Prerequisites
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) installed and running
+### Option 1 — Node lab broker (no Docker)
 
-### Create password file (once)
+Already wired in `.env`. From the project root:
 
-From this `broker/` folder:
+```powershell
+cd C:\Users\abhay\Documents\Projects\automation
+npm run dev:lab
+```
+
+That starts **mqtt** (1883) + **api** (8787) + **vite**. Check:
+
+```powershell
+curl http://127.0.0.1:8787/api/mqtt-bridge
+# → configured: true
+
+# After toggling a device in the UI:
+curl -X POST http://127.0.0.1:8787/api/mqtt-bridge -H "Authorization: Bearer dev-bridge-token-change-me"
+```
+
+Broker-only: `npm run dev:mqtt`
+
+ESP32 on the same Wi‑Fi: PC LAN IP, port `1883`, user `nexus` / `nexus-dev-pass`.
+
+### Option 2 — Docker Mosquitto
+
+Needs [Docker Desktop](https://www.docker.com/products/docker-desktop/).
 
 ```powershell
 cd C:\Users\abhay\Documents\Projects\automation\broker
 docker run --rm -v ${PWD}:/mosquitto/config eclipse-mosquitto:2 mosquitto_passwd -c -b /mosquitto/config/passwd nexus nexus-dev-pass
-```
-
-### Start
-
-```powershell
 docker compose up -d
-docker compose ps
 ```
 
-### Point Nexus (local) at it
-
-In project `.env` (server vars, no `VITE_`):
-
-```env
-MQTT_BROKER_URL=mqtt://127.0.0.1:1883
-MQTT_USERNAME=nexus
-MQTT_PASSWORD=nexus-dev-pass
-MQTT_BRIDGE_TOKEN=dev-bridge-token-change-me
-```
-
-Run `npm run dev:all`, toggle a device, then:
-
-```powershell
-curl -X POST http://127.0.0.1:8787/api/mqtt-bridge -H "Authorization: Bearer dev-bridge-token-change-me"
-```
-
-ESP32 on the same LAN: set MQTT host to your PC’s IP (not `127.0.0.1`), port `1883`, same user/pass. Use `mqtt://` (no TLS) only for lab.
-
-### Stop
-
-```powershell
-docker compose down
-```
+Same `.env` as above. Stop with `docker compose down`.
 
 ## B. Cloud broker (internet)
 
