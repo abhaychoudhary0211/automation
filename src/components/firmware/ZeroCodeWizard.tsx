@@ -249,6 +249,14 @@ export function ZeroCodeWizard({
           <p className="rounded-xl bg-brand-50/80 px-3 py-2 text-xs leading-relaxed text-brand-900">
             Download the firmware and flash it to your board.
           </p>
+          {chip === 'esp32s3' && (
+            <p className="rounded-xl border border-ink-100 bg-ink-50/80 px-3 py-2 text-xs leading-relaxed text-ink-700">
+              ESP32-S3 status RGB: install <strong>Adafruit NeoPixel</strong> from Library Manager
+              before compile. Sketch uses GPIO21 with <code>NEO_RGB</code> (from your board LED
+              test). LED blinks while booting / SoftAP / joining Wi‑Fi; solid green when Wi‑Fi +
+              MQTT are connected; solid red if either drops.
+            </p>
+          )}
           <fieldset className="space-y-2">
             <legend className="text-xs font-semibold uppercase tracking-wide text-ink-400">
               Your board

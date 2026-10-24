@@ -1,17 +1,17 @@
 /**
  * Nexus Home — Zero Code SoftAP + MQTT
- * Compatible with: ESP32 and ESP32-S3 (S3-Zero onboard RGB)
+ * Compatible with: ESP32 and ESP32-S3 Dev Module
  *
- * Arduino IDE (ESP32-S3 / Waveshare S3-Zero):
+ * Arduino IDE (ESP32-S3):
  *   Board: ESP32S3 Dev Module
  *   USB CDC On Boot: Enabled  (if Serial Monitor stays blank)
  *   Upload Speed: 921600 (or 460800 if upload fails)
  * Libraries: PubSubClient, ArduinoJson, Adafruit NeoPixel
  *
- * Onboard WS2812 (S3-Zero): GPIO21, NEO_RGB (not GRB), moderate brightness.
- *   SoftAP / joining Wi‑Fi → color cycle (millis, non-blocking)
- *   Wi‑Fi + MQTT up → solid green
- *   Wi‑Fi or MQTT fail → solid red
+ * Status WS2812 (physical LED test on ESP32-S3 Dev Module):
+ *   GPIO21, NEO_RGB (not GRB), brightness 40 — ESP32-S3 Dev Module physical LED test
+ *   Boot / SoftAP / joining Wi‑Fi → RGB blink (millis, non-blocking)
+ *   Wi‑Fi + MQTT up → solid green; either down → solid red (green again after reconnect)
  *
  * SoftAP: Nexus-Setup / nexus1234 → http://192.168.4.1
  * Lab MQTT: 192.168.1.8:1883  nexus / nexus-dev-pass
@@ -29,7 +29,7 @@
 #include <Adafruit_NeoPixel.h>
 #include <NexusHome.h> // TLS CA when USE_TLS — never setInsecure()
 
-// Waveshare ESP32-S3-Zero onboard RGB
+// Status RGB — GPIO21 + NEO_RGB from physical LED test (ESP32-S3 Dev Module)
 #define STATUS_LED_PIN 21
 #define STATUS_LED_BRIGHTNESS 40
 Adafruit_NeoPixel statusLed(1, STATUS_LED_PIN, NEO_RGB + NEO_KHZ800);
@@ -74,6 +74,7 @@ String savedPass;
 bool wifiConnecting = false;
 bool wifiConnectFailed = false;
 bool mqttConnectFailed = false;
+bool statusLedBootAnim = false;
 uint32_t statusLedAnimMs = 0;
 uint8_t statusLedAnimStep = 0;
 uint32_t lastMqttAttempt = 0;
@@ -92,10 +93,11 @@ void statusLedBegin() {
   statusLed.show();
   statusLedAnimMs = millis();
   statusLedAnimStep = 0;
+  statusLedBootAnim = true;
 }
 
 void statusLedUpdate() {
-  if (portalMode || wifiConnecting) {
+  if (statusLedBootAnim || portalMode || wifiConnecting) {
     if (millis() - statusLedAnimMs < 280UL) return;
     statusLedAnimMs = millis();
     static const uint8_t COLORS[][3] = {
@@ -107,28 +109,13 @@ void statusLedUpdate() {
     statusLedSolid(c[0], c[1], c[2]);
     return;
   }
-  if (WiFi.status() != WL_CONNECTED) {
-    statusLedSolid(180, 0, 0);
-    return;
-  }
-  if (mqtt.connected()) {
+  if (WiFi.status() == WL_CONNECTED && mqtt.connected()) {
     mqttConnectFailed = false;
+    wifiConnectFailed = false;
     statusLedSolid(0, 160, 0);
     return;
   }
-  if (mqttConnectFailed || wifiConnectFailed) {
-    statusLedSolid(180, 0, 0);
-    return;
-  }
-  if (millis() - statusLedAnimMs < 280UL) return;
-  statusLedAnimMs = millis();
-  static const uint8_t COLORS2[][3] = {
-      {180, 0, 0}, {180, 90, 0}, {180, 180, 0}, {0, 180, 0},
-      {0, 120, 180}, {0, 0, 180}, {140, 0, 180}};
-  const uint8_t n2 = sizeof(COLORS2) / sizeof(COLORS2[0]);
-  const uint8_t* c2 = COLORS2[statusLedAnimStep % n2];
-  statusLedAnimStep++;
-  statusLedSolid(c2[0], c2[1], c2[2]);
+  statusLedSolid(180, 0, 0);
 }
 
 void publishState_1() {
@@ -453,6 +440,7 @@ void setup() {
   } else {
     startPortal();
   }
+  statusLedBootAnim = false;
   statusLedUpdate();
 }
 

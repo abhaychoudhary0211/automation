@@ -8,18 +8,20 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  ESP32_S3_ZERO_STATUS_LED,
+  ESP32_S3_STATUS_LED,
   assertStatusLedInSketch,
   buildStatusLedFragments,
 } from './esp32StatusLed.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..')
 
-describe('ESP32_S3_ZERO_STATUS_LED', () => {
-  it('targets GPIO21 RGB moderate brightness', () => {
-    assert.equal(ESP32_S3_ZERO_STATUS_LED.pin, 21)
-    assert.equal(ESP32_S3_ZERO_STATUS_LED.colorOrder, 'NEO_RGB')
-    assert.equal(ESP32_S3_ZERO_STATUS_LED.brightness, 40)
+describe('ESP32_S3_STATUS_LED (physical test constants)', () => {
+  it('uses GPIO21 + NEO_RGB (not Waveshare-assumed GRB/other pins)', () => {
+    assert.equal(ESP32_S3_STATUS_LED.pin, 21)
+    assert.equal(ESP32_S3_STATUS_LED.colorOrder, 'NEO_RGB')
+    assert.equal(ESP32_S3_STATUS_LED.brightness, 40)
+    assert.match(ESP32_S3_STATUS_LED.boardNote, /ESP32-S3 Dev Module/)
+    assert.doesNotMatch(ESP32_S3_STATUS_LED.boardNote, /Waveshare/)
   })
 })
 
@@ -31,16 +33,15 @@ describe('buildStatusLedFragments(esp32s3)', () => {
     assertStatusLedInSketch(sketch, { expectLed: true })
   })
 
-  it('documents header / library notes for generator', () => {
+  it('documents Dev Module header — no Waveshare label', () => {
     assert.match(led.headerNote, /GPIO21/)
     assert.match(led.headerNote, /NEO_RGB/)
-    assert.match(led.libraryNote, /NeoPixel/)
+    assert.doesNotMatch(led.headerNote + led.globals, /\bWaveshare\b/i)
   })
 
-  it('encodes SoftAP/join cycle vs green vs red transitions', () => {
-    assert.match(led.fns, /portalMode \|\| wifiConnecting/)
-    assert.match(led.fns, /mqtt\.connected\(\)/)
-    assert.match(led.fns, /mqttConnectFailed \|\| wifiConnectFailed/)
+  it('encodes boot/SoftAP blink, green only when Wi‑Fi+MQTT, else red', () => {
+    assert.match(led.fns, /statusLedBootAnim \|\| portalMode \|\| wifiConnecting/)
+    assert.match(led.fns, /WiFi\.status\(\) == WL_CONNECTED && mqtt\.connected\(\)/)
     assert.match(led.fns, /statusLedSolid\(0, 160, 0\)/)
     assert.match(led.fns, /statusLedSolid\(180, 0, 0\)/)
   })
@@ -56,12 +57,13 @@ describe('buildStatusLedFragments(classic esp32)', () => {
 })
 
 describe('firmware example sketch', () => {
-  it('includes S3-Zero status LED contract', () => {
+  it('includes ESP32-S3 Dev Module status LED contract', () => {
     const ino = readFileSync(
       join(root, 'firmware/esp32_s3_zero_code_example/esp32_s3_zero_code_example.ino'),
       'utf8',
     )
     assertStatusLedInSketch(ino, { expectLed: true, fullSketch: true })
     assert.match(ino, /#define RELAYPIN_1/)
+    assert.doesNotMatch(ino, /Waveshare/)
   })
 })

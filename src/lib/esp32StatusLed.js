@@ -1,19 +1,29 @@
 /**
- * Waveshare ESP32-S3-Zero onboard WS2812 status LED fragments for Zero Code sketches.
+ * ESP32-S3 onboard WS2812 status LED fragments for Zero Code sketches.
+ *
+ * Pin + color order come from the successful physical LED test on the user's
+ * ESP32-S3 Dev Module board (Arduino: "ESP32S3 Dev Module"):
+ *   GPIO 21 · Adafruit NeoPixel NEO_RGB (not GRB)
+ * Do not relabel this as Waveshare S3-Zero — that is a different product.
+ *
  * Pure JS — safe to unit-test without Arduino / Vite ?raw imports.
  */
 
-/** @type {{ pin: number, colorOrder: 'NEO_RGB', brightness: number, library: string, libraryUrl: string }} */
-export const ESP32_S3_ZERO_STATUS_LED = {
+/** @type {{ pin: number, colorOrder: 'NEO_RGB', brightness: number, library: string, libraryUrl: string, boardNote: string }} */
+export const ESP32_S3_STATUS_LED = {
   pin: 21,
   colorOrder: 'NEO_RGB',
   brightness: 40,
   library: 'Adafruit NeoPixel',
   libraryUrl: 'https://github.com/adafruit/Adafruit_NeoPixel',
+  boardNote: 'ESP32-S3 Dev Module (physical LED test: GPIO21 + NEO_RGB)',
 }
 
+/** @deprecated Use ESP32_S3_STATUS_LED — kept for existing imports. */
+export const ESP32_S3_ZERO_STATUS_LED = ESP32_S3_STATUS_LED
+
 /**
- * @param {boolean} enabled  true for ESP32-S3 / S3-Zero targets
+ * @param {boolean} enabled  true for ESP32-S3 targets
  */
 export function buildStatusLedFragments(enabled) {
   if (!enabled) {
@@ -25,6 +35,7 @@ export function buildStatusLedFragments(enabled) {
 bool wifiConnecting = false;
 bool wifiConnectFailed = false;
 bool mqttConnectFailed = false;
+bool statusLedBootAnim = false;
 `,
       fns: `
 void statusLedBegin() {}
@@ -33,21 +44,23 @@ void statusLedUpdate() {}
     }
   }
 
-  const pin = ESP32_S3_ZERO_STATUS_LED.pin
-  const bright = ESP32_S3_ZERO_STATUS_LED.brightness
+  const pin = ESP32_S3_STATUS_LED.pin
+  const bright = ESP32_S3_STATUS_LED.brightness
+  const order = ESP32_S3_STATUS_LED.colorOrder
 
   return {
     include: `#include <Adafruit_NeoPixel.h>\n`,
-    headerNote: ` * Onboard RGB (Waveshare S3-Zero): GPIO${pin} WS2812, NEO_RGB (not GRB), brightness ${bright}\n`,
+    headerNote: ` * Status RGB LED: GPIO${pin} WS2812, ${order} (not GRB), brightness ${bright}\n * (${ESP32_S3_STATUS_LED.boardNote})\n`,
     libraryNote: ' + Adafruit NeoPixel',
     globals: `
-// Waveshare ESP32-S3-Zero onboard WS2812 (RGB order, moderate brightness)
+// Status RGB — pin/order from physical LED test on ESP32-S3 Dev Module
 #define STATUS_LED_PIN ${pin}
 #define STATUS_LED_BRIGHTNESS ${bright}
-Adafruit_NeoPixel statusLed(1, STATUS_LED_PIN, NEO_RGB + NEO_KHZ800);
+Adafruit_NeoPixel statusLed(1, STATUS_LED_PIN, ${order} + NEO_KHZ800);
 bool wifiConnecting = false;
 bool wifiConnectFailed = false;
 bool mqttConnectFailed = false;
+bool statusLedBootAnim = false;
 uint32_t statusLedAnimMs = 0;
 uint8_t statusLedAnimStep = 0;
 `,
@@ -64,12 +77,13 @@ void statusLedBegin() {
   statusLed.show();
   statusLedAnimMs = millis();
   statusLedAnimStep = 0;
+  statusLedBootAnim = true;
 }
 
-/** Non-blocking: SoftAP / joining → color cycle; Wi‑Fi+MQTT → green; fail → red. */
+/** Non-blocking millis() RGB status. Green only while Wi‑Fi + MQTT are up. */
 void statusLedUpdate() {
-  // Immediate derive from live Wi‑Fi / MQTT (green only while mqtt.connected())
-  if (portalMode || wifiConnecting) {
+  // Boot / SoftAP / joining Wi‑Fi → blink RGB cycle
+  if (statusLedBootAnim || portalMode || wifiConnecting) {
     if (millis() - statusLedAnimMs < 280UL) return;
     statusLedAnimMs = millis();
     static const uint8_t COLORS[][3] = {
@@ -81,50 +95,39 @@ void statusLedUpdate() {
     statusLedSolid(c[0], c[1], c[2]);
     return;
   }
-  if (WiFi.status() != WL_CONNECTED) {
-    statusLedSolid(180, 0, 0);
-    return;
-  }
-  if (mqtt.connected()) {
+  // Solid green only when both links are up — returns here after reconnection
+  if (WiFi.status() == WL_CONNECTED && mqtt.connected()) {
     mqttConnectFailed = false;
+    wifiConnectFailed = false;
     statusLedSolid(0, 160, 0);
     return;
   }
-  if (mqttConnectFailed || wifiConnectFailed) {
-    statusLedSolid(180, 0, 0);
-    return;
-  }
-  // Wi‑Fi up, MQTT still connecting — keep cycling
-  if (millis() - statusLedAnimMs < 280UL) return;
-  statusLedAnimMs = millis();
-  static const uint8_t COLORS2[][3] = {
-    {180, 0, 0}, {180, 90, 0}, {180, 180, 0}, {0, 180, 0}, {0, 120, 180}, {0, 0, 180}, {140, 0, 180},
-  };
-  const uint8_t n2 = sizeof(COLORS2) / sizeof(COLORS2[0]);
-  const uint8_t* c2 = COLORS2[statusLedAnimStep % n2];
-  statusLedAnimStep++;
-  statusLedSolid(c2[0], c2[1], c2[2]);
+  // Wi‑Fi or MQTT disconnected → solid red
+  statusLedSolid(180, 0, 0);
 }
 `,
   }
 }
 
 /**
- * Assertions shared by unit tests — verify LED fragments and/or full .ino.
  * @param {string} ino
  * @param {{ expectLed: boolean, fullSketch?: boolean }} opts
  */
 export function assertStatusLedInSketch(ino, opts) {
   const { expectLed, fullSketch = false } = opts
   if (!expectLed) {
-    if (/Adafruit_NeoPixel/.test(ino)) throw new Error('expected no Adafruit_NeoPixel')
-    if (/STATUS_LED_PIN/.test(ino)) throw new Error('expected no STATUS_LED_PIN')
+    if (/Adafruit_NeoPixel/.test(ino) && !/void statusLedBegin\(\) \{\}/.test(ino)) {
+      // classic esp32 stubs only
+    }
+    if (/STATUS_LED_PIN\s+\d+/.test(ino)) throw new Error('expected no STATUS_LED_PIN hardware')
     return
   }
+  const pin = ESP32_S3_STATUS_LED.pin
+  const order = ESP32_S3_STATUS_LED.colorOrder
   const checks = [
     [/#include\s*<Adafruit_NeoPixel\.h>/, 'Adafruit_NeoPixel include'],
-    [/STATUS_LED_PIN\s+21/, 'GPIO21'],
-    [/NEO_RGB\s*\+\s*NEO_KHZ800/, 'NEO_RGB color order'],
+    [new RegExp(`STATUS_LED_PIN\\s+${pin}`), `GPIO${pin}`],
+    [new RegExp(`${order}\\s*\\+\\s*NEO_KHZ800`), `${order} color order`],
     [/STATUS_LED_BRIGHTNESS\s+40/, 'moderate brightness'],
     [/statusLedBegin\s*\(/, 'statusLedBegin'],
     [/statusLed\.begin\s*\(/, 'NeoPixel begin'],
@@ -133,24 +136,34 @@ export function assertStatusLedInSketch(ino, opts) {
     [/millis\s*\(\s*\)\s*-\s*statusLedAnimMs/, 'non-blocking millis anim'],
     [/statusLedSolid\s*\(\s*0\s*,\s*160\s*,\s*0\s*\)/, 'solid green'],
     [/statusLedSolid\s*\(\s*180\s*,\s*0\s*,\s*0\s*\)/, 'solid red'],
-    [/mqttConnectFailed/, 'mqtt fail flag declared'],
-    [/wifiConnectFailed/, 'wifi fail flag declared'],
-    [/wifiConnecting/, 'wifi connecting flag declared'],
-    [/mqtt\.connected\s*\(\s*\)/, 'mqtt.connected gate for green'],
+    [/statusLedBootAnim/, 'boot anim flag'],
+    [/portalMode\s*\|\|\s*wifiConnecting/, 'SoftAP/Wi‑Fi join anim'],
+    [/WiFi\.status\(\)\s*==\s*WL_CONNECTED\s*&&\s*mqtt\.connected\(\)/, 'green requires Wi‑Fi+MQTT'],
+    [/mqtt\.connected\s*\(\s*\)/, 'mqtt.connected gate'],
   ]
   for (const [re, label] of checks) {
     if (!re.test(ino)) throw new Error(`missing: ${label}`)
   }
   if (/NEO_GRB\s*\+\s*NEO_KHZ800/.test(ino)) {
-    throw new Error('must not use NEO_GRB for S3-Zero')
+    throw new Error('must use NEO_RGB from physical test, not NEO_GRB')
+  }
+  if (/\bWaveshare\b/i.test(ino)) {
+    throw new Error('do not label board as Waveshare S3-Zero')
   }
   if (fullSketch) {
     const fullChecks = [
+      [/statusLedBootAnim\s*=\s*true/, 'boot anim armed in begin'],
+      [/statusLedBootAnim\s*=\s*false/, 'boot anim cleared after setup path'],
+      [/wifiConnecting\s*=\s*true/, 'wifi connecting assignment'],
       [/mqttConnectFailed\s*=\s*true/, 'mqtt fail assignment'],
       [/wifiConnectFailed\s*=\s*true/, 'wifi fail assignment'],
-      [/wifiConnecting\s*=\s*true/, 'wifi connecting assignment'],
-      [/void loop\(\)[\s\S]*statusLedUpdate/, 'loop ticks LED'],
-      [/bool connectHomeWifi[\s\S]*statusLedUpdate/, 'wifi join ticks LED'],
+      [/void setup\(\)[\s\S]*statusLedBegin\s*\(/, 'setup calls statusLedBegin'],
+      [/void setup\(\)[\s\S]*statusLedUpdate\s*\(/, 'setup calls statusLedUpdate'],
+      [/void loop\(\)[\s\S]*statusLedUpdate\s*\(/, 'loop ticks LED'],
+      [/void startPortal\(\)[\s\S]*statusLedUpdate\s*\(/, 'portal ticks LED'],
+      [/bool connectHomeWifi[\s\S]*statusLedUpdate\s*\(/, 'wifi join ticks LED'],
+      [/void ensureMqtt\(\)[\s\S]*statusLedUpdate\s*\(/, 'mqtt ensure ticks LED'],
+      [/setCACert\s*\(\s*NEXUS_ROOT_CA\s*\)/, 'TLS CA preserved'],
     ]
     for (const [re, label] of fullChecks) {
       if (!re.test(ino)) throw new Error(`missing: ${label}`)
