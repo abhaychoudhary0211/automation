@@ -29,7 +29,10 @@ interface Props {
 
 export function DeviceCard({ device, delay = 0 }: Props) {
   const { toggleDevicePower, patchDevice } = useHomeContext()
-  const Icon = icons[device.type] ?? Power
+  const isFan =
+    device.type === 'fan' || /\bfan\b/i.test(device.name)
+
+  const Icon = isFan ? Fan : (icons[device.type] ?? Power)
   const on = device.state.power
   const online = isDeviceOnline(device)
 
@@ -50,7 +53,13 @@ export function DeviceCard({ device, delay = 0 }: Props) {
             on ? 'bg-glow text-ink-900 animate-pulse-glow' : 'bg-ink-100 text-ink-500',
           )}
         >
-          <Icon className={cn('h-5 w-5', device.type === 'fan' && on && 'animate-spin')} style={device.type === 'fan' && on ? { animationDuration: '2s' } : undefined} />
+          <Icon
+            className={cn(
+              'h-5 w-5',
+              isFan && on && 'animate-spin',
+            )}
+            style={isFan && on ? { animationDuration: '2s' } : undefined}
+          />
         </div>
         <div className="flex items-center gap-1.5 text-xs font-medium">
           {online ? (
@@ -66,7 +75,7 @@ export function DeviceCard({ device, delay = 0 }: Props) {
       </div>
 
       <h3 className="font-display text-base font-semibold text-ink-900">{device.name}</h3>
-      <p className="mt-0.5 text-xs capitalize text-ink-500">{device.type}</p>
+      <p className="mt-0.5 text-xs capitalize text-ink-500">{isFan ? 'Fan' : device.type}</p>
 
       <div className="mt-4 flex items-center justify-between gap-3">
         <button
@@ -84,7 +93,7 @@ export function DeviceCard({ device, delay = 0 }: Props) {
           {on ? 'Turn off' : 'Turn on'}
         </button>
 
-        {device.type === 'light' && (
+        {device.type === 'light' && !isFan && (
           <label className="flex flex-1 flex-col gap-1 text-[11px] font-medium text-ink-500">
             Brightness
             <input
@@ -101,7 +110,7 @@ export function DeviceCard({ device, delay = 0 }: Props) {
           </label>
         )}
 
-        {device.type === 'fan' && (
+        {isFan && (
           <label className="flex flex-1 flex-col gap-1 text-[11px] font-medium text-ink-500">
             Speed
             <input
