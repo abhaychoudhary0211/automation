@@ -252,9 +252,10 @@ export function ZeroCodeWizard({
           {chip === 'esp32s3' && (
             <p className="rounded-xl border border-ink-100 bg-ink-50/80 px-3 py-2 text-xs leading-relaxed text-ink-700">
               ESP32-S3 status RGB: install <strong>Adafruit NeoPixel</strong> from Library Manager
-              before compile. Sketch uses GPIO21 with <code>NEO_RGB</code> (from your board LED
-              test). LED blinks while booting / SoftAP / joining Wi‑Fi; solid green when Wi‑Fi +
-              MQTT are connected; solid red if either drops.
+              before compile. Sketch uses GPIO38 with <code>NEO_RGB</code> (from your board LED test).
+LED blinks during boot or Wi-Fi connection/reconnection; solid red when
+Wi-Fi is disconnected, solid blue when Wi-Fi is connected but MQTT is
+disconnected, and solid green when both are connected.
             </p>
           )}
           <fieldset className="space-y-2">

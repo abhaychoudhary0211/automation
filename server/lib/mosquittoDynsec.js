@@ -118,22 +118,10 @@ export function dynsecCommand(commands) {
   })
 }
 
-/** Run commands one-by-one so a benign "exists" does not abort the batch. */
+/** Run an ordered command batch on one MQTT connection; benign errors are handled by dynsecCommand. */
 export async function dynsecCommandSafe(commands) {
-  const out = []
-  for (const cmd of commands) {
-    try {
-      const res = await dynsecCommand([cmd])
-      out.push(...res)
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      if (!isBenignError(msg)) throw e
-      out.push({ command: cmd.command, skipped: true, error: msg })
-    }
-  }
-  return out
+  return dynsecCommand(commands)
 }
-
 export function boardRoleName(boardId) {
   return `role-board-${boardId}`
 }
@@ -210,9 +198,9 @@ export async function registerBoardMqttUser(boardId, password) {
     throw err
   }
 
-  await dynsecCommandSafe(buildRegisterBoardCommands(id, pass))
-  // Always set password last so re-provision is idempotent
+  // Keep registration ordered, using a single MQTT/TLS session.
   await dynsecCommandSafe([
+    ...buildRegisterBoardCommands(id, pass),
     { command: 'setClientPassword', username: id, password: pass },
     { command: 'enableClient', username: id },
   ])
