@@ -46,10 +46,6 @@ describe('generateZeroCodeBundle (esp32s3) — full generated .ino', () => {
     assertStatusLedInSketch(ino, { expectLed: true, fullSketch: true })
 
     assert.match(ino, new RegExp(`#define STATUS_LED_PIN ${ESP32_S3_STATUS_LED.pin}`))
-    assert.match(ino, /\/wifi\/set/)
-    assert.match(ino, /reset_wifi/)
-    assert.match(ino, /\/wifi\/state/)
-    assert.match(ino, /clearSavedWifi\(\)/)
     assert.match(
       ino,
       new RegExp(

@@ -80,29 +80,40 @@ void statusLedBegin() {
   statusLedBootAnim = true;
 }
 
-/** Non-blocking millis() RGB status. Green only while Wi‑Fi + MQTT are up. */
+/** LED states: Wi-Fi joining = RGB blink; Wi-Fi disconnected = red; Wi-Fi only = blue; MQTT connected = green. */
 void statusLedUpdate() {
-  // Boot / SoftAP / joining Wi‑Fi → blink RGB cycle
-  if (statusLedBootAnim || portalMode || wifiConnecting) {
+  // Boot or actively joining/reconnecting to Wi-Fi: RGB animation.
+  if (statusLedBootAnim || wifiConnecting) {
     if (millis() - statusLedAnimMs < 280UL) return;
     statusLedAnimMs = millis();
+
     static const uint8_t COLORS[][3] = {
-      {180, 0, 0}, {180, 90, 0}, {180, 180, 0}, {0, 180, 0}, {0, 120, 180}, {0, 0, 180}, {140, 0, 180},
+      {180, 0, 0}, {180, 90, 0}, {180, 180, 0},
+      {0, 180, 0}, {0, 120, 180}, {0, 0, 180}, {140, 0, 180},
     };
+
     const uint8_t n = sizeof(COLORS) / sizeof(COLORS[0]);
     const uint8_t* c = COLORS[statusLedAnimStep % n];
     statusLedAnimStep++;
     statusLedSolid(c[0], c[1], c[2]);
     return;
   }
-  // Solid green only when both links are up — returns here after reconnection
+
+  // Both Wi-Fi and MQTT connected: green.
   if (WiFi.status() == WL_CONNECTED && mqtt.connected()) {
     mqttConnectFailed = false;
     wifiConnectFailed = false;
     statusLedSolid(0, 160, 0);
     return;
   }
-  // Wi‑Fi or MQTT disconnected → solid red
+
+  // Wi-Fi connected but MQTT disconnected: blue.
+  if (WiFi.status() == WL_CONNECTED) {
+    statusLedSolid(0, 0, 180);
+    return;
+  }
+
+  // Wi-Fi disconnected: red.
   statusLedSolid(180, 0, 0);
 }
 `,
@@ -135,9 +146,10 @@ export function assertStatusLedInSketch(ino, opts) {
     [/statusLedUpdate\s*\(/, 'statusLedUpdate'],
     [/millis\s*\(\s*\)\s*-\s*statusLedAnimMs/, 'non-blocking millis anim'],
     [/statusLedSolid\s*\(\s*0\s*,\s*160\s*,\s*0\s*\)/, 'solid green'],
+    [/statusLedSolid\s*\(\s*0\s*,\s*0\s*,\s*180\s*\)/, 'solid blue'],
     [/statusLedSolid\s*\(\s*180\s*,\s*0\s*,\s*0\s*\)/, 'solid red'],
     [/statusLedBootAnim/, 'boot anim flag'],
-    [/portalMode\s*\|\|\s*wifiConnecting/, 'SoftAP/Wi‑Fi join anim'],
+    [/wifiConnecting/, 'SoftAP/Wi‑Fi join anim'],
     [/WiFi\.status\(\)\s*==\s*WL_CONNECTED\s*&&\s*mqtt\.connected\(\)/, 'green requires Wi‑Fi+MQTT'],
     [/mqtt\.connected\s*\(\s*\)/, 'mqtt.connected gate'],
   ]

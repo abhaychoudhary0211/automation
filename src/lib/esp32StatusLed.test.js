@@ -39,11 +39,18 @@ describe('buildStatusLedFragments(esp32s3)', () => {
     assert.doesNotMatch(led.headerNote + led.globals, /\bWaveshare\b/i)
   })
 
-  it('encodes boot/SoftAP blink, green only when Wi‑Fi+MQTT, else red', () => {
-    assert.match(led.fns, /statusLedBootAnim \|\| portalMode \|\| wifiConnecting/)
+  it('encodes RGB connection animation and all four link states', () => {
+    assert.match(led.fns, /statusLedBootAnim \|\| wifiConnecting/)
     assert.match(led.fns, /WiFi\.status\(\) == WL_CONNECTED && mqtt\.connected\(\)/)
     assert.match(led.fns, /statusLedSolid\(0, 160, 0\)/)
-    assert.match(led.fns, /statusLedSolid\(180, 0, 0\)/)
+    assert.match(
+      led.fns,
+      /if \(WiFi\.status\(\) == WL_CONNECTED\) \{\s*statusLedSolid\(0, 0, 180\);\s*return;\s*\}/,
+    )
+    assert.match(
+      led.fns,
+      /\/\/ Wi-Fi disconnected: red\.\s*statusLedSolid\(180, 0, 0\);/,
+    )
   })
 })
 

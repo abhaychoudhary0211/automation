@@ -80,7 +80,6 @@ uint8_t statusLedAnimStep = 0;
 uint32_t lastMqttAttempt = 0;
 
 void startPortal();
-void clearSavedWifi();
 
 void statusLedSolid(uint8_t r, uint8_t g, uint8_t b) {
   statusLed.setPixelColor(0, statusLed.Color(r, g, b));
@@ -98,24 +97,38 @@ void statusLedBegin() {
 }
 
 void statusLedUpdate() {
-  if (statusLedBootAnim || portalMode || wifiConnecting) {
+  // Boot or actively joining/reconnecting to Wi-Fi: RGB animation.
+  if (statusLedBootAnim || wifiConnecting) {
     if (millis() - statusLedAnimMs < 280UL) return;
     statusLedAnimMs = millis();
+
     static const uint8_t COLORS[][3] = {
-        {180, 0, 0}, {180, 90, 0}, {180, 180, 0}, {0, 180, 0},
-        {0, 120, 180}, {0, 0, 180}, {140, 0, 180}};
+      {180, 0, 0}, {180, 90, 0}, {180, 180, 0},
+      {0, 180, 0}, {0, 120, 180}, {0, 0, 180}, {140, 0, 180},
+    };
+
     const uint8_t n = sizeof(COLORS) / sizeof(COLORS[0]);
     const uint8_t* c = COLORS[statusLedAnimStep % n];
     statusLedAnimStep++;
     statusLedSolid(c[0], c[1], c[2]);
     return;
   }
+
+  // Both Wi-Fi and MQTT connected: green.
   if (WiFi.status() == WL_CONNECTED && mqtt.connected()) {
     mqttConnectFailed = false;
     wifiConnectFailed = false;
     statusLedSolid(0, 160, 0);
     return;
   }
+
+  // Wi-Fi connected but MQTT disconnected: blue.
+  if (WiFi.status() == WL_CONNECTED) {
+    statusLedSolid(0, 0, 180);
+    return;
+  }
+
+  // Wi-Fi disconnected: red.
   statusLedSolid(180, 0, 0);
 }
 
@@ -173,26 +186,6 @@ void applyPower_3(bool on) {
 void onMessage(char* topic, byte* payload, unsigned int length) {
   StaticJsonDocument<256> doc;
   if (deserializeJson(doc, payload, length)) return;
-  if (String(topic) == String("boards/") + BOARD_ID + "/wifi/set") {
-    const char* command = doc["command"] | "";
-    if (String(command) == "reset_wifi") {
-      Serial.println("[wifi] dashboard reset command received; clearing saved Wi-Fi");
-      clearSavedWifi();
-
-      StaticJsonDocument<128> ack;
-      ack["command"] = "reset_wifi";
-      ack["status"] = "accepted";
-      ack["requestId"] = doc["requestId"] | "";
-      char ackPayload[160];
-      serializeJson(ack, ackPayload, sizeof(ackPayload));
-      String ackTopic = String("boards/") + BOARD_ID + "/wifi/state";
-      bool ackPublished = mqtt.publish(ackTopic.c_str(), ackPayload, false);
-      Serial.printf("[wifi] reset acknowledgement %s\n", ackPublished ? "published" : "failed");
-      delay(300);
-      ESP.restart();
-    }
-    return;
-  }
   if (String(topic) == String(MQTT_TOPIC_1) + "/set") {
     if (doc.containsKey("power")) applyPower_1(doc["power"].as<bool>());
     return;
@@ -241,10 +234,6 @@ void ensureMqtt() {
       mqtt.subscribe(setT.c_str(), 1);
       publishState_3();
     }
-    String wifiResetTopic = String("boards/") + BOARD_ID + "/wifi/set";
-    bool wifiResetSubscribed = mqtt.subscribe(wifiResetTopic.c_str(), 1);
-    Serial.printf("[mqtt] Wi-Fi reset subscription %s\n",
-                  wifiResetSubscribed ? "ok" : "failed");
     Serial.println("[mqtt] ok — Nexus can control GPIOs");
   } else {
     mqttConnectFailed = true;

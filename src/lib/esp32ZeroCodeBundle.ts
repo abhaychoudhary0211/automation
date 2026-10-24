@@ -193,7 +193,6 @@ uint32_t lastStatusHbMs = 0;
 uint32_t lastMqttAttempt = 0;
 ${neoGlobals}
 void startPortal();
-void clearSavedWifi();
 
 ${neoFns}
 ${applyFns}
@@ -209,26 +208,6 @@ ${publishOnlineRelays}
 void onMessage(char* topic, byte* payload, unsigned int length) {
   StaticJsonDocument<256> doc;
   if (deserializeJson(doc, payload, length)) return;
-  if (String(topic) == String("boards/") + BOARD_ID + "/wifi/set") {
-    const char* command = doc["command"] | "";
-    if (String(command) == "reset_wifi") {
-      Serial.println("[wifi] dashboard reset command received; clearing saved Wi-Fi");
-      clearSavedWifi();
-
-      StaticJsonDocument<128> ack;
-      ack["command"] = "reset_wifi";
-      ack["status"] = "accepted";
-      ack["requestId"] = doc["requestId"] | "";
-      char ackPayload[160];
-      serializeJson(ack, ackPayload, sizeof(ackPayload));
-      String ackTopic = String("boards/") + BOARD_ID + "/wifi/state";
-      bool ackPublished = mqtt.publish(ackTopic.c_str(), ackPayload, false);
-      Serial.printf("[wifi] reset acknowledgement %s\\n", ackPublished ? "published" : "failed");
-      delay(300);
-      ESP.restart();
-    }
-    return;
-  }
 ${onMessageBody}
 }
 
@@ -245,9 +224,6 @@ void ensureMqtt() {
   if (mqtt.connect(clientId.c_str(), MQTT_USER, MQTT_PASS, lwt.c_str(), 1, true, "offline")) {
     mqttConnectFailed = false;
 ${subscribes}
-    String wifiResetTopic = String("boards/") + BOARD_ID + "/wifi/set";
-    mqtt.subscribe(wifiResetTopic.c_str(), 1);
-    Serial.println("[mqtt] subscribed to Wi-Fi reset command");
     publishBoardOnline();
     Serial.println("[mqtt] ok");
   } else {

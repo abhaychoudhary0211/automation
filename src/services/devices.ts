@@ -96,36 +96,3 @@ export async function updateDeviceState(
   )
   return res.device
 }
-
-export async function clearBoardWifiCredentials(
-  boardId: string,
-  homeId: string,
-): Promise<{ ok: boolean; status: string; message: string; commandId: string }> {
-  if (isDemoMode) {
-    throw new Error('Wi-Fi reset requires a provisioned physical board.')
-  }
-
-  if (!isSecureApiEnabled()) {
-    throw new Error('Secure API is not available')
-  }
-
-  const cleanBoardId = boardId.trim()
-  const cleanHomeId = homeId.trim()
-
-  if (!/^nxb-[a-f0-9]{12}$/i.test(cleanBoardId)) {
-    throw new Error('Invalid board ID')
-  }
-  if (!cleanHomeId) {
-    throw new Error('Home ID is required')
-  }
-
-  return apiFetch<{
-    ok: boolean
-    status: string
-    message: string
-    commandId: string
-  }>('/api/devices?resetBoardWifi=1', {
-    method: 'POST',
-    json: { boardId: cleanBoardId, homeId: cleanHomeId },
-  })
-}
