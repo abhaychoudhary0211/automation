@@ -253,10 +253,17 @@ export function ZeroCodeWizard({
       {step === 3 && (
         <div className="space-y-3">
           <p className="rounded-xl bg-brand-50/80 px-3 py-2 text-xs leading-relaxed text-brand-900">
-            Download calls <strong>board provision</strong> (Clerk session). The server registers a
-            unique MQTT user on Mosquitto via Dynamic Security (no SSH / mosquitto_passwd). SoftAP
-            never asks for MQTT secrets. Credentials are burned into the sketch only.
+            Download sketch &amp; upload to your board.
           </p>
+          {chip === 'esp32s3' && (
+            <p className="rounded-xl border border-ink-100 bg-ink-50/80 px-3 py-2 text-xs leading-relaxed text-ink-700">
+              <strong>ESP32-S3-Zero:</strong> sketch drives the onboard WS2812 on GPIO21 (
+              <code>NEO_RGB</code>, not GRB). Install Library Manager →{' '}
+              <strong>Adafruit NeoPixel</strong>. LED: color cycle while SoftAP / joining Wi‑Fi;
+              solid green when Wi‑Fi + MQTT are up; solid red on Wi‑Fi or MQTT failure. Uses{' '}
+              <code>millis()</code> only (non-blocking).
+            </p>
+          )}
           <fieldset className="space-y-2">
             <legend className="text-xs font-semibold uppercase tracking-wide text-ink-400">
               Your board
@@ -315,7 +322,7 @@ export function ZeroCodeWizard({
                 <Download className="h-4 w-4" /> Library
               </Button>
               <Button type="button" onClick={() => void handleDownload()} disabled={busy}>
-                <Download className="h-4 w-4" /> {busy ? 'Provisioning…' : 'Provision + sketch'}
+                <Download className="h-4 w-4" /> {busy ? 'Downloading…' : 'Download Sketch'}
               </Button>
             </div>
           </div>

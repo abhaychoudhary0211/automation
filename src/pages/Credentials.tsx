@@ -65,13 +65,6 @@ export function Credentials() {
         </Button>
       </div>
 
-      <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-        Vercel / <code>.env</code>: <code>MQTT_USERNAME=nexus_bridge</code> + existing{' '}
-        <code>MQTT_PASSWORD</code> (do not rotate unless wrong). Customer login is Clerk. Board MQTT
-        users are registered automatically via Mosquitto Dynamic Security (server{' '}
-        <code>MQTT_DYNSEC_ADMIN_*</code> only — never the bridge password).
-      </p>
-
       <div className="max-w-xl space-y-4 rounded-2xl border border-ink-100 bg-white p-5">
         <h2 className="font-display text-base font-semibold text-ink-900">
           Bridge (server env — not ESP)

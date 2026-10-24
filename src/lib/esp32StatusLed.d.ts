@@ -1,0 +1,20 @@
+export declare const ESP32_S3_ZERO_STATUS_LED: {
+  readonly pin: 21
+  readonly colorOrder: 'NEO_RGB'
+  readonly brightness: 40
+  readonly library: string
+  readonly libraryUrl: string
+}
+
+export declare function buildStatusLedFragments(enabled: boolean): {
+  include: string
+  headerNote: string
+  libraryNote: string
+  globals: string
+  fns: string
+}
+
+export declare function assertStatusLedInSketch(
+  ino: string,
+  opts: { expectLed: boolean; fullSketch?: boolean },
+): void

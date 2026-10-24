@@ -3,6 +3,12 @@ import nexusHomeH from '../../firmware/arduino/NexusHome/src/NexusHome.h?raw'
 import nexusCloudCpp from '../../firmware/arduino/NexusHome/src/NexusCloud.cpp?raw'
 import nexusLibraryProps from '../../firmware/arduino/NexusHome/library.properties?raw'
 import nexusLibraryReadme from '../../firmware/arduino/NexusHome/README.md?raw'
+import {
+  ESP32_S3_ZERO_STATUS_LED,
+  buildStatusLedFragments,
+} from './esp32StatusLed.js'
+
+export { ESP32_S3_ZERO_STATUS_LED }
 
 /** Browser-local bridge notes only — never MQTT login for ESP. */
 export type FirmwareBrokerConfig = {
@@ -38,7 +44,11 @@ export type EspChip = 'esp32' | 'esp32s3'
 
 export const ESP_CHIP_OPTIONS: { id: EspChip; label: string; ideBoard: string }[] = [
   { id: 'esp32', label: 'ESP32', ideBoard: 'ESP32 Dev Module' },
-  { id: 'esp32s3', label: 'ESP32-S3', ideBoard: 'ESP32S3 Dev Module' },
+  {
+    id: 'esp32s3',
+    label: 'ESP32-S3 / S3-Zero',
+    ideBoard: 'ESP32S3 Dev Module',
+  },
 ]
 
 export const defaultLabBroker = (): FirmwareBrokerConfig => ({
@@ -99,9 +109,8 @@ export function generateZeroCodeBundle(opts: {
   const softApPass = apPass.length >= 8 ? apPass : 'nexus1234'
   const isS3 = chip === 'esp32s3'
   const ideBoard = isS3 ? 'ESP32S3 Dev Module' : 'ESP32 Dev Module'
-  const chipLabel = isS3 ? 'ESP32-S3' : 'ESP32'
+  const chipLabel = isS3 ? 'ESP32-S3 / S3-Zero' : 'ESP32'
   const folderName = boardFolderName(boardLabel, chip)
-
   const serialSetup = isS3
     ? `  Serial.begin(115200);
 #if defined(ARDUINO_USB_CDC_ON_BOOT) && (ARDUINO_USB_CDC_ON_BOOT == 1)
@@ -121,6 +130,11 @@ export function generateZeroCodeBundle(opts: {
   WiFi.setSleep(false);
   WiFi.softAP(AP_SSID, AP_PASS);
   delay(200);`
+
+  const led = buildStatusLedFragments(isS3)
+  const neoInclude = led.include
+  const neoGlobals = led.globals
+  const neoFns = led.fns
 
   const deviceBlocks = board.relays
     .map((r, i) => {
@@ -204,8 +218,8 @@ void applyPower_${n}(bool on) {
  * Topics per switch: boards/{boardId}/{switchId}/set|state|status
  * Board LWT: boards/{boardId}/status
  *
- * Arduino: NexusHome + PubSubClient + ArduinoJson · Board → ${ideBoard}
-${isS3 ? ' * Tools → USB CDC On Boot → Enabled if Serial blank\n' : ''} *
+ * Arduino: NexusHome + PubSubClient + ArduinoJson${led.libraryNote} · Board → ${ideBoard}
+${isS3 ? ' * Tools → USB CDC On Boot → Enabled if Serial blank\n' : ''}${led.headerNote} *
  * MQTT user registered by Nexus API (DynSec) before this sketch was generated.
  * SoftAP is Wi‑Fi only — do not paste broker passwords into the portal.
  */
@@ -219,7 +233,7 @@ ${isS3 ? ' * Tools → USB CDC On Boot → Enabled if Serial blank\n' : ''} *
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 #include <NexusHome.h>
-
+${neoInclude}
 const char* BOARD_ID = "${escapeC(boardId)}";
 const char* MQTT_USER = "${escapeC(mqttUser)}";
 const char* MQTT_PASS = "${escapeC(mqttPass)}";
@@ -239,9 +253,10 @@ String savedSsid;
 String savedPass;
 uint32_t lastStatusHbMs = 0;
 uint32_t lastMqttAttempt = 0;
-
+${neoGlobals}
 void startPortal();
 
+${neoFns}
 ${applyFns}
 
 void publishBoardOnline() {
@@ -259,39 +274,60 @@ ${onMessageBody}
 }
 
 void ensureMqtt() {
-  if (mqtt.connected()) return;
+  if (mqtt.connected()) {
+    mqttConnectFailed = false;
+    return;
+  }
   if (millis() - lastMqttAttempt < 4000UL) return;
   lastMqttAttempt = millis();
   String clientId = String("nexus-") + BOARD_ID;
   String lwt = String("boards/") + BOARD_ID + "/status";
   Serial.println("[mqtt] connecting (TLS CA)…");
   if (mqtt.connect(clientId.c_str(), MQTT_USER, MQTT_PASS, lwt.c_str(), 1, true, "offline")) {
+    mqttConnectFailed = false;
 ${subscribes}
     publishBoardOnline();
     Serial.println("[mqtt] ok");
   } else {
+    mqttConnectFailed = true;
     Serial.printf("[mqtt] fail rc=%d\\n", mqtt.state());
   }
+  statusLedUpdate();
 }
 
 bool connectHomeWifi(const String& ssid, const String& pass, uint32_t timeoutMs = 25000) {
+  wifiConnecting = true;
+  wifiConnectFailed = false;
+  statusLedUpdate();
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
   WiFi.disconnect(true, true);
-  delay(200);
+  {
+    uint32_t pauseUntil = millis() + 200UL;
+    while (millis() < pauseUntil) { statusLedUpdate(); delay(10); }
+  }
   WiFi.begin(ssid.c_str(), pass.c_str());
   uint32_t start = millis();
   Serial.printf("[wifi] joining %s", ssid.c_str());
   while (WiFi.status() != WL_CONNECTED && millis() - start < timeoutMs) {
-    delay(400);
+    uint32_t slice = millis() + 400UL;
+    while (millis() < slice && WiFi.status() != WL_CONNECTED) {
+      statusLedUpdate();
+      delay(10);
+    }
     Serial.print(".");
   }
   Serial.println();
+  wifiConnecting = false;
   if (WiFi.status() == WL_CONNECTED) {
+    wifiConnectFailed = false;
     Serial.printf("[wifi] ok %s\\n", WiFi.localIP().toString().c_str());
+    statusLedUpdate();
     return true;
   }
+  wifiConnectFailed = true;
   Serial.println("[wifi] failed");
+  statusLedUpdate();
   return false;
 }
 
@@ -368,6 +404,8 @@ void handleSave() {
 
 void startPortal() {
   portalMode = true;
+  wifiConnecting = false;
+  statusLedUpdate();
 ${softApStart}
   IPAddress ip = WiFi.softAPIP();
   Serial.printf("[portal] SoftAP %s http://%s\\n", AP_SSID, ip.toString().c_str());
@@ -378,6 +416,7 @@ ${softApStart}
   server.on("/hotspot-detect.html", handleRedirect);
   server.onNotFound(handleRedirect);
   server.begin();
+  statusLedUpdate();
 }
 
 void loadSavedWifi() {
@@ -414,15 +453,19 @@ void setupNexusCloud() {
 void setup() {
 ${serialSetup}
   Serial.printf("\\n[nexus] board=%s (${chipLabel})\\n", BOARD_ID);
+  statusLedBegin();
+  statusLedUpdate();
 ${pinModes}
   checkBootClear();
   loadSavedWifi();
   setupNexusCloud();
   if (savedSsid.length() && connectHomeWifi(savedSsid, savedPass)) portalMode = false;
   else startPortal();
+  statusLedUpdate();
 }
 
 void loop() {
+  statusLedUpdate();
   if (portalMode) {
     dnsServer.processNextRequest();
     server.handleClient();

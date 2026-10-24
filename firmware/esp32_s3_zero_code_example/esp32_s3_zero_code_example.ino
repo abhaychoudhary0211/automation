@@ -1,12 +1,17 @@
 /**
  * Nexus Home — Zero Code SoftAP + MQTT
- * Compatible with: ESP32 and ESP32-S3
+ * Compatible with: ESP32 and ESP32-S3 (S3-Zero onboard RGB)
  *
- * Arduino IDE (ESP32-S3):
+ * Arduino IDE (ESP32-S3 / Waveshare S3-Zero):
  *   Board: ESP32S3 Dev Module
  *   USB CDC On Boot: Enabled  (if Serial Monitor stays blank)
  *   Upload Speed: 921600 (or 460800 if upload fails)
- * Libraries: PubSubClient, ArduinoJson
+ * Libraries: PubSubClient, ArduinoJson, Adafruit NeoPixel
+ *
+ * Onboard WS2812 (S3-Zero): GPIO21, NEO_RGB (not GRB), moderate brightness.
+ *   SoftAP / joining Wi‑Fi → color cycle (millis, non-blocking)
+ *   Wi‑Fi + MQTT up → solid green
+ *   Wi‑Fi or MQTT fail → solid red
  *
  * SoftAP: Nexus-Setup / nexus1234 → http://192.168.4.1
  * Lab MQTT: 192.168.1.8:1883  nexus / nexus-dev-pass
@@ -21,7 +26,13 @@
 #include <Preferences.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
+#include <Adafruit_NeoPixel.h>
 #include <NexusHome.h> // TLS CA when USE_TLS — never setInsecure()
+
+// Waveshare ESP32-S3-Zero onboard RGB
+#define STATUS_LED_PIN 21
+#define STATUS_LED_BRIGHTNESS 40
+Adafruit_NeoPixel statusLed(1, STATUS_LED_PIN, NEO_RGB + NEO_KHZ800);
 
 const char* AP_SSID = "Nexus-Setup";
 const char* AP_PASS = "nexus1234";
@@ -60,8 +71,65 @@ PubSubClient mqtt;
 bool portalMode = false;
 String savedSsid;
 String savedPass;
+bool wifiConnecting = false;
+bool wifiConnectFailed = false;
+bool mqttConnectFailed = false;
+uint32_t statusLedAnimMs = 0;
+uint8_t statusLedAnimStep = 0;
+uint32_t lastMqttAttempt = 0;
 
 void startPortal();
+
+void statusLedSolid(uint8_t r, uint8_t g, uint8_t b) {
+  statusLed.setPixelColor(0, statusLed.Color(r, g, b));
+  statusLed.show();
+}
+
+void statusLedBegin() {
+  statusLed.begin();
+  statusLed.setBrightness(STATUS_LED_BRIGHTNESS);
+  statusLed.clear();
+  statusLed.show();
+  statusLedAnimMs = millis();
+  statusLedAnimStep = 0;
+}
+
+void statusLedUpdate() {
+  if (portalMode || wifiConnecting) {
+    if (millis() - statusLedAnimMs < 280UL) return;
+    statusLedAnimMs = millis();
+    static const uint8_t COLORS[][3] = {
+        {180, 0, 0}, {180, 90, 0}, {180, 180, 0}, {0, 180, 0},
+        {0, 120, 180}, {0, 0, 180}, {140, 0, 180}};
+    const uint8_t n = sizeof(COLORS) / sizeof(COLORS[0]);
+    const uint8_t* c = COLORS[statusLedAnimStep % n];
+    statusLedAnimStep++;
+    statusLedSolid(c[0], c[1], c[2]);
+    return;
+  }
+  if (WiFi.status() != WL_CONNECTED) {
+    statusLedSolid(180, 0, 0);
+    return;
+  }
+  if (mqtt.connected()) {
+    mqttConnectFailed = false;
+    statusLedSolid(0, 160, 0);
+    return;
+  }
+  if (mqttConnectFailed || wifiConnectFailed) {
+    statusLedSolid(180, 0, 0);
+    return;
+  }
+  if (millis() - statusLedAnimMs < 280UL) return;
+  statusLedAnimMs = millis();
+  static const uint8_t COLORS2[][3] = {
+      {180, 0, 0}, {180, 90, 0}, {180, 180, 0}, {0, 180, 0},
+      {0, 120, 180}, {0, 0, 180}, {140, 0, 180}};
+  const uint8_t n2 = sizeof(COLORS2) / sizeof(COLORS2[0]);
+  const uint8_t* c2 = COLORS2[statusLedAnimStep % n2];
+  statusLedAnimStep++;
+  statusLedSolid(c2[0], c2[1], c2[2]);
+}
 
 void publishState_1() {
   if (!mqtt.connected()) return;
@@ -132,59 +200,83 @@ void onMessage(char* topic, byte* payload, unsigned int length) {
 }
 
 void ensureMqtt() {
-  while (!mqtt.connected()) {
-    uint64_t mac = ESP.getEfuseMac();
-    String clientId =
-        String("nexus-board-") + String((uint32_t)(mac >> 16), HEX) + String((uint16_t)mac, HEX);
-    Serial.printf("[mqtt] %s:%u...\n", MQTT_HOST, MQTT_PORT);
-    if (mqtt.connect(clientId.c_str(), MQTT_USER, MQTT_PASS_MQTT, MQTT_LWT, 1, true, "offline")) {
-      {
-        String setT = String(MQTT_TOPIC_1) + "/set";
-        String stT = String(MQTT_TOPIC_1) + "/status";
-        mqtt.publish(stT.c_str(), "online", true);
-        mqtt.subscribe(setT.c_str(), 1);
-        publishState_1();
-      }
-      {
-        String setT = String(MQTT_TOPIC_2) + "/set";
-        String stT = String(MQTT_TOPIC_2) + "/status";
-        mqtt.publish(stT.c_str(), "online", true);
-        mqtt.subscribe(setT.c_str(), 1);
-        publishState_2();
-      }
-      {
-        String setT = String(MQTT_TOPIC_3) + "/set";
-        String stT = String(MQTT_TOPIC_3) + "/status";
-        mqtt.publish(stT.c_str(), "online", true);
-        mqtt.subscribe(setT.c_str(), 1);
-        publishState_3();
-      }
-      Serial.println("[mqtt] ok — Nexus can control GPIOs");
-    } else {
-      Serial.printf("[mqtt] fail rc=%d\n", mqtt.state());
-      delay(2500);
-    }
+  if (mqtt.connected()) {
+    mqttConnectFailed = false;
+    return;
   }
+  if (millis() - lastMqttAttempt < 4000UL) return;
+  lastMqttAttempt = millis();
+  uint64_t mac = ESP.getEfuseMac();
+  String clientId =
+      String("nexus-board-") + String((uint32_t)(mac >> 16), HEX) + String((uint16_t)mac, HEX);
+  Serial.printf("[mqtt] %s:%u...\n", USE_TLS ? NEXUS_HOST : MQTT_HOST, USE_TLS ? NEXUS_PORT : MQTT_PORT);
+  if (mqtt.connect(clientId.c_str(), MQTT_USER, MQTT_PASS_MQTT, MQTT_LWT, 1, true, "offline")) {
+    mqttConnectFailed = false;
+    {
+      String setT = String(MQTT_TOPIC_1) + "/set";
+      String stT = String(MQTT_TOPIC_1) + "/status";
+      mqtt.publish(stT.c_str(), "online", true);
+      mqtt.subscribe(setT.c_str(), 1);
+      publishState_1();
+    }
+    {
+      String setT = String(MQTT_TOPIC_2) + "/set";
+      String stT = String(MQTT_TOPIC_2) + "/status";
+      mqtt.publish(stT.c_str(), "online", true);
+      mqtt.subscribe(setT.c_str(), 1);
+      publishState_2();
+    }
+    {
+      String setT = String(MQTT_TOPIC_3) + "/set";
+      String stT = String(MQTT_TOPIC_3) + "/status";
+      mqtt.publish(stT.c_str(), "online", true);
+      mqtt.subscribe(setT.c_str(), 1);
+      publishState_3();
+    }
+    Serial.println("[mqtt] ok — Nexus can control GPIOs");
+  } else {
+    mqttConnectFailed = true;
+    Serial.printf("[mqtt] fail rc=%d\n", mqtt.state());
+  }
+  statusLedUpdate();
 }
 
 bool connectHomeWifi(const String& ssid, const String& pass, uint32_t timeoutMs = 25000) {
+  wifiConnecting = true;
+  wifiConnectFailed = false;
+  statusLedUpdate();
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
   WiFi.disconnect(true, true);
-  delay(200);
+  {
+    uint32_t pauseUntil = millis() + 200UL;
+    while (millis() < pauseUntil) {
+      statusLedUpdate();
+      delay(10);
+    }
+  }
   WiFi.begin(ssid.c_str(), pass.c_str());
   uint32_t start = millis();
   Serial.printf("[wifi] joining %s", ssid.c_str());
   while (WiFi.status() != WL_CONNECTED && millis() - start < timeoutMs) {
-    delay(400);
+    uint32_t slice = millis() + 400UL;
+    while (millis() < slice && WiFi.status() != WL_CONNECTED) {
+      statusLedUpdate();
+      delay(10);
+    }
     Serial.print(".");
   }
   Serial.println();
+  wifiConnecting = false;
   if (WiFi.status() == WL_CONNECTED) {
+    wifiConnectFailed = false;
     Serial.printf("[wifi] ok %s\n", WiFi.localIP().toString().c_str());
+    statusLedUpdate();
     return true;
   }
+  wifiConnectFailed = true;
   Serial.println("[wifi] failed");
+  statusLedUpdate();
   return false;
 }
 
@@ -279,6 +371,8 @@ void handleSave() {
 
 void startPortal() {
   portalMode = true;
+  wifiConnecting = false;
+  statusLedUpdate();
   WiFi.mode(WIFI_AP_STA);
   WiFi.setSleep(false);
   WiFi.softAP(AP_SSID, AP_PASS, 1, 0, 4);
@@ -293,6 +387,7 @@ void startPortal() {
   server.on("/hotspot-detect.html", handleRedirect);
   server.onNotFound(handleRedirect);
   server.begin();
+  statusLedUpdate();
 }
 
 void loadSavedWifi() {
@@ -339,6 +434,8 @@ void setup() {
   delay(300);
 #endif
   Serial.println("\n[nexus] Zero Code SoftAP boot (ESP32 / ESP32-S3)");
+  statusLedBegin();
+  statusLedUpdate();
 
   pinMode(RELAYPIN_1, OUTPUT);
   applyPower_1(false);
@@ -356,9 +453,11 @@ void setup() {
   } else {
     startPortal();
   }
+  statusLedUpdate();
 }
 
 void loop() {
+  statusLedUpdate();
   if (portalMode) {
     dnsServer.processNextRequest();
     server.handleClient();
@@ -369,6 +468,6 @@ void loop() {
     else startPortal();
     return;
   }
-  if (!mqtt.connected()) ensureMqtt();
+  ensureMqtt();
   mqtt.loop();
 }
