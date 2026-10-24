@@ -386,18 +386,36 @@ void loadSavedWifi() {
 
 void clearSavedWifi() {
   prefs.begin("nexus", false);
-  prefs.clear();
+  prefs.remove("ssid");
+  prefs.remove("pass");
   prefs.end();
   savedSsid = "";
   savedPass = "";
-  Serial.println("[wifi] credentials cleared");
+  Serial.println("[wifi] saved SSID/password cleared");
 }
 
-void checkBootClear() {
-  pinMode(0, INPUT_PULLUP);
-  uint32_t t0 = millis();
-  while (digitalRead(0) == LOW && millis() - t0 < 3500) delay(10);
-  if (millis() - t0 >= 3000) clearSavedWifi();
+void handleWifiResetButton() {
+  static uint32_t pressStartedAt = 0;
+
+  if (digitalRead(0) == LOW) {
+    if (pressStartedAt == 0) {
+      pressStartedAt = millis();
+    }
+
+    if (millis() - pressStartedAt >= 3000UL) {
+      clearSavedWifi();
+      Serial.println("[wifi] BOOT held for 3 seconds. Release BOOT to restart into Nexus-Setup.");
+
+      while (digitalRead(0) == LOW) {
+        delay(10);
+      }
+
+      delay(150);
+      ESP.restart();
+    }
+  } else {
+    pressStartedAt = 0;
+  }
 }
 
 void setupMqttClient() {
@@ -431,7 +449,7 @@ void setup() {
   pinMode(RELAYPIN_3, OUTPUT);
   applyPower_3(false);
 
-  checkBootClear();
+  pinMode(0, INPUT_PULLUP);
   loadSavedWifi();
   setupMqttClient();
 
@@ -445,6 +463,7 @@ void setup() {
 }
 
 void loop() {
+  handleWifiResetButton();
   statusLedUpdate();
   if (portalMode) {
     dnsServer.processNextRequest();

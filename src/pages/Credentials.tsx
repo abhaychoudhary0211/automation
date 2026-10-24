@@ -67,7 +67,7 @@ export function Credentials() {
 
       <div className="max-w-xl space-y-4 rounded-2xl border border-ink-100 bg-white p-5">
         <h2 className="font-display text-base font-semibold text-ink-900">
-          Bridge (server env — not ESP)
+          Bridge
         </h2>
         <label className="block space-y-1.5">
           <span className="text-xs font-semibold uppercase tracking-wide text-ink-400">
