@@ -34,7 +34,7 @@ const sampleBoard = () => ({
 })
 
 describe('generateZeroCodeBundle (esp32s3) — full generated .ino', () => {
-  it('embeds tested GPIO + NEO_RGB LED init and all Wi‑Fi/MQTT LED call sites', () => {
+  it('embeds tested GPIO + NEO_GRB LED init and all Wi‑Fi/MQTT LED call sites', () => {
     const { ino } = generateZeroCodeBundle({
       boardLabel: 'Living',
       board: sampleBoard(),
@@ -53,7 +53,7 @@ describe('generateZeroCodeBundle (esp32s3) — full generated .ino', () => {
       ),
     )
     assert.doesNotMatch(ino, /\bWaveshare\b/i)
-    assert.doesNotMatch(ino, /NEO_GRB\s*\+\s*NEO_KHZ800/)
+    assert.match(ino, /NEO_GRB\s*\+\s*NEO_KHZ800/)
 
     assert.match(ino, /#define RELAYPIN_1\s+12/)
     assert.match(ino, /#define RELAYPIN_2\s+14/)

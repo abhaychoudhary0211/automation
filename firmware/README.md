@@ -19,6 +19,6 @@ Downloads from **Devices → Zero Code**: SoftAP + multi-relay MQTT (may use lab
 3. Pick home Wi‑Fi → Connect.  
 4. Phone on home Wi‑Fi → Nexus app toggles.
 
-**ESP32-S3 Dev Module status RGB (GPIO21, `NEO_RGB` from physical LED test):** blinks while boot / SoftAP / joining Wi‑Fi; solid green when Wi‑Fi + MQTT connected; solid red if either drops. Regenerated Zero Code sketches need a flash to confirm on-device.
+**ESP32-S3 Dev Module status RGB (GPIO21, `NEO_GRB` from physical LED test):** blinks while boot / SoftAP / joining Wi‑Fi; solid green when Wi‑Fi + MQTT connected; solid red if either drops. Regenerated Zero Code sketches need a flash to confirm on-device.
 
 Hold **BOOT** ~3–4s at boot to clear Wi‑Fi NVS.

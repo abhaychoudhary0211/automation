@@ -1,6 +1,6 @@
 export declare const ESP32_S3_STATUS_LED: {
   readonly pin: 21
-  readonly colorOrder: 'NEO_RGB'
+  readonly colorOrder: 'NEO_GRB'
   readonly brightness: 40
   readonly library: string
   readonly libraryUrl: string

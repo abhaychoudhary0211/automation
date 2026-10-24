@@ -9,7 +9,7 @@
  * Libraries: PubSubClient, ArduinoJson, Adafruit NeoPixel
  *
  * Status WS2812 (physical LED test on ESP32-S3 Dev Module):
- *   GPIO38, NEO_RGB (not GRB), brightness 40 — ESP32-S3 Dev Module physical LED test
+ *   GPIO38, NEO_GRB (verified physical channel order), brightness 40 — ESP32-S3 Dev Module physical LED test
  *   Boot / SoftAP / joining Wi‑Fi → RGB blink (millis, non-blocking)
  *   Wi‑Fi + MQTT up → solid green; either down → solid red (green again after reconnect)
  *
@@ -29,10 +29,10 @@
 #include <Adafruit_NeoPixel.h>
 #include <NexusHome.h> // TLS CA when USE_TLS — never setInsecure()
 
-// Status RGB — GPIO38 + NEO_RGB from physical LED test (ESP32-S3 Dev Module)
+// Status RGB — GPIO38 + NEO_GRB from physical LED test (ESP32-S3 Dev Module)
 #define STATUS_LED_PIN 38
 #define STATUS_LED_BRIGHTNESS 40
-Adafruit_NeoPixel statusLed(1, STATUS_LED_PIN, NEO_RGB + NEO_KHZ800);
+Adafruit_NeoPixel statusLed(1, STATUS_LED_PIN, NEO_GRB + NEO_KHZ800);
 
 const char* AP_SSID = "Nexus-Setup";
 const char* AP_PASS = "nexus1234";

@@ -16,9 +16,9 @@ import {
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..')
 
 describe('ESP32_S3_STATUS_LED (physical test constants)', () => {
-  it('uses GPIO38 + NEO_RGB (not Waveshare-assumed GRB/other pins)', () => {
+  it('uses GPIO38 + NEO_GRB (verified by physical LED test)', () => {
     assert.equal(ESP32_S3_STATUS_LED.pin, 38)
-    assert.equal(ESP32_S3_STATUS_LED.colorOrder, 'NEO_RGB')
+    assert.equal(ESP32_S3_STATUS_LED.colorOrder, 'NEO_GRB')
     assert.equal(ESP32_S3_STATUS_LED.brightness, 40)
     assert.match(ESP32_S3_STATUS_LED.boardNote, /ESP32-S3 Dev Module/)
     assert.doesNotMatch(ESP32_S3_STATUS_LED.boardNote, /Waveshare/)
@@ -29,13 +29,13 @@ describe('buildStatusLedFragments(esp32s3)', () => {
   const led = buildStatusLedFragments(true)
   const sketch = [led.include, led.globals, led.fns].join('\n')
 
-  it('emits NeoPixel init, NEO_RGB, brightness, millis animation', () => {
+  it('emits NeoPixel init, NEO_GRB, brightness, millis animation', () => {
     assertStatusLedInSketch(sketch, { expectLed: true })
   })
 
   it('documents Dev Module header — no Waveshare label', () => {
     assert.match(led.headerNote, /GPIO38/)
-    assert.match(led.headerNote, /NEO_RGB/)
+    assert.match(led.headerNote, /NEO_GRB/)
     assert.doesNotMatch(led.headerNote + led.globals, /\bWaveshare\b/i)
   })
 

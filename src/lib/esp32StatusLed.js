@@ -3,20 +3,20 @@
  *
  * Pin + color order come from the successful physical LED test on the user's
  * ESP32-S3 Dev Module board (Arduino: "ESP32S3 Dev Module"):
- *   GPIO 38 · Adafruit NeoPixel NEO_RGB (not GRB)
+ *   GPIO 38 · Adafruit NeoPixel NEO_GRB (verified physical channel order)
  * Do not relabel this as Waveshare S3-Zero — that is a different product.
  *
  * Pure JS — safe to unit-test without Arduino / Vite ?raw imports.
  */
 
-/** @type {{ pin: number, colorOrder: 'NEO_RGB', brightness: number, library: string, libraryUrl: string, boardNote: string }} */
+/** @type {{ pin: number, colorOrder: 'NEO_GRB', brightness: number, library: string, libraryUrl: string, boardNote: string }} */
 export const ESP32_S3_STATUS_LED = {
   pin: 38,
-  colorOrder: 'NEO_RGB',
+  colorOrder: 'NEO_GRB',
   brightness: 40,
   library: 'Adafruit NeoPixel',
   libraryUrl: 'https://github.com/adafruit/Adafruit_NeoPixel',
-  boardNote: 'ESP32-S3 Dev Module (physical LED test: GPIO38 + NEO_RGB)',
+  boardNote: 'ESP32-S3 Dev Module (physical LED test: GPIO38 + NEO_GRB)',
 }
 
 /** @deprecated Use ESP32_S3_STATUS_LED — kept for existing imports. */
@@ -50,7 +50,7 @@ void statusLedUpdate() {}
 
   return {
     include: `#include <Adafruit_NeoPixel.h>\n`,
-    headerNote: ` * Status RGB LED: GPIO${pin} WS2812, ${order} (not GRB), brightness ${bright}\n * (${ESP32_S3_STATUS_LED.boardNote})\n`,
+    headerNote: ` * Status RGB LED: GPIO${pin} WS2812, ${order} (verified physical channel order), brightness ${bright}\n * (${ESP32_S3_STATUS_LED.boardNote})\n`,
     libraryNote: ' + Adafruit NeoPixel',
     globals: `
 // Status RGB — pin/order from physical LED test on ESP32-S3 Dev Module
@@ -156,8 +156,8 @@ export function assertStatusLedInSketch(ino, opts) {
   for (const [re, label] of checks) {
     if (!re.test(ino)) throw new Error(`missing: ${label}`)
   }
-  if (/NEO_GRB\s*\+\s*NEO_KHZ800/.test(ino)) {
-    throw new Error('must use NEO_RGB from physical test, not NEO_GRB')
+  if (/NEO_RGB\s*\+\s*NEO_KHZ800/.test(ino)) {
+    throw new Error('must use NEO_GRB from physical test, not NEO_RGB')
   }
   if (/\bWaveshare\b/i.test(ino)) {
     throw new Error('do not label board as Waveshare S3-Zero')
