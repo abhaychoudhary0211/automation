@@ -9,7 +9,7 @@
  * Libraries: PubSubClient, ArduinoJson, Adafruit NeoPixel
  *
  * Status WS2812 (physical LED test on ESP32-S3 Dev Module):
- *   GPIO21, NEO_RGB (not GRB), brightness 40 — ESP32-S3 Dev Module physical LED test
+ *   GPIO38, NEO_RGB (not GRB), brightness 40 — ESP32-S3 Dev Module physical LED test
  *   Boot / SoftAP / joining Wi‑Fi → RGB blink (millis, non-blocking)
  *   Wi‑Fi + MQTT up → solid green; either down → solid red (green again after reconnect)
  *
@@ -29,8 +29,8 @@
 #include <Adafruit_NeoPixel.h>
 #include <NexusHome.h> // TLS CA when USE_TLS — never setInsecure()
 
-// Status RGB — GPIO21 + NEO_RGB from physical LED test (ESP32-S3 Dev Module)
-#define STATUS_LED_PIN 21
+// Status RGB — GPIO38 + NEO_RGB from physical LED test (ESP32-S3 Dev Module)
+#define STATUS_LED_PIN 38
 #define STATUS_LED_BRIGHTNESS 40
 Adafruit_NeoPixel statusLed(1, STATUS_LED_PIN, NEO_RGB + NEO_KHZ800);
 
@@ -80,6 +80,7 @@ uint8_t statusLedAnimStep = 0;
 uint32_t lastMqttAttempt = 0;
 
 void startPortal();
+void clearSavedWifi();
 
 void statusLedSolid(uint8_t r, uint8_t g, uint8_t b) {
   statusLed.setPixelColor(0, statusLed.Color(r, g, b));
@@ -172,6 +173,26 @@ void applyPower_3(bool on) {
 void onMessage(char* topic, byte* payload, unsigned int length) {
   StaticJsonDocument<256> doc;
   if (deserializeJson(doc, payload, length)) return;
+  if (String(topic) == String("boards/") + BOARD_ID + "/wifi/set") {
+    const char* command = doc["command"] | "";
+    if (String(command) == "reset_wifi") {
+      Serial.println("[wifi] dashboard reset command received; clearing saved Wi-Fi");
+      clearSavedWifi();
+
+      StaticJsonDocument<128> ack;
+      ack["command"] = "reset_wifi";
+      ack["status"] = "accepted";
+      ack["requestId"] = doc["requestId"] | "";
+      char ackPayload[160];
+      serializeJson(ack, ackPayload, sizeof(ackPayload));
+      String ackTopic = String("boards/") + BOARD_ID + "/wifi/state";
+      bool ackPublished = mqtt.publish(ackTopic.c_str(), ackPayload, false);
+      Serial.printf("[wifi] reset acknowledgement %s\n", ackPublished ? "published" : "failed");
+      delay(300);
+      ESP.restart();
+    }
+    return;
+  }
   if (String(topic) == String(MQTT_TOPIC_1) + "/set") {
     if (doc.containsKey("power")) applyPower_1(doc["power"].as<bool>());
     return;
@@ -220,6 +241,10 @@ void ensureMqtt() {
       mqtt.subscribe(setT.c_str(), 1);
       publishState_3();
     }
+    String wifiResetTopic = String("boards/") + BOARD_ID + "/wifi/set";
+    bool wifiResetSubscribed = mqtt.subscribe(wifiResetTopic.c_str(), 1);
+    Serial.printf("[mqtt] Wi-Fi reset subscription %s\n",
+                  wifiResetSubscribed ? "ok" : "failed");
     Serial.println("[mqtt] ok — Nexus can control GPIOs");
   } else {
     mqttConnectFailed = true;

@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { ZeroCodeWizard } from '@/components/firmware/ZeroCodeWizard'
 import { formatErrorMessage } from '@/lib/apiClient'
-import { createDevice } from '@/services/devices'
+import { clearBoardWifiCredentials, createDevice } from '@/services/devices'
 import { claimDevice } from '@/services/claim'
 import type { Device, DeviceType } from '@/types'
 
@@ -25,6 +25,17 @@ export function Devices() {
   const [claimName, setClaimName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [resettingBoardId, setResettingBoardId] = useState<string | null>(null)
+  const [wifiResetError, setWifiResetError] = useState<string | null>(null)
+  const [wifiResetMessage, setWifiResetMessage] = useState<string | null>(null)
+
+  const boardIds = Array.from(
+    new Set(
+      devices
+        .map((device) => device.mqttTopic?.match(/^boards\/(nxb-[^/]+)\//)?.[1])
+        .filter((boardId): boardId is string => Boolean(boardId)),
+    ),
+  )
 
   useEffect(() => {
     const c = searchParams.get('claim')
@@ -64,6 +75,27 @@ export function Devices() {
     }
   }
 
+  async function handleClearBoardWifi(boardId: string) {
+    if (!activeHome) return
+
+    const confirmed = window.confirm(
+      `Clear saved home Wi-Fi credentials for board ${boardId}? The board will restart into Nexus-Setup.`,
+    )
+    if (!confirmed) return
+
+    setResettingBoardId(boardId)
+    setWifiResetError(null)
+    setWifiResetMessage(null)
+
+    try {
+      const result = await clearBoardWifiCredentials(boardId, activeHome.id)
+      setWifiResetMessage(result.message)
+    } catch (err) {
+      setWifiResetError(formatErrorMessage(err, 'Failed to queue Wi-Fi reset'))
+    } finally {
+      setResettingBoardId(null)
+    }
+  }
   async function handleClaim(e: React.FormEvent) {
     e.preventDefault()
     if (!activeHome || !claimId.trim() || !claimSecret.trim() || !roomId) return
@@ -145,6 +177,54 @@ export function Devices() {
         </p>
       )}
 
+      {boardIds.length > 0 && (
+        <section className="space-y-3 rounded-2xl border border-amber-200 bg-white p-4">
+          <div>
+            <h2 className="font-display text-base font-semibold text-ink-900">
+              Board Wi-Fi
+            </h2>
+            <p className="mt-1 text-sm text-ink-500">
+              Clear only the selected board’s saved home Wi-Fi credentials. Its board ID,
+              MQTT credentials, TLS settings, and relay configuration are retained.
+              The board restarts into Nexus-Setup.
+            </p>
+          </div>
+
+          {wifiResetError && (
+            <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">
+              {wifiResetError}
+            </p>
+          )}
+
+          {wifiResetMessage && (
+            <p className="rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+              {wifiResetMessage}
+            </p>
+          )}
+
+          <div className="space-y-2">
+            {boardIds.map((boardId) => (
+              <div
+                key={boardId}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ink-100 p-3"
+              >
+                <div>
+                  <p className="text-sm font-semibold text-ink-900">ESP32-S3 board</p>
+                  <code className="text-xs text-ink-500">{boardId}</code>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={resettingBoardId !== null}
+                  onClick={() => void handleClearBoardWifi(boardId)}
+                >
+                  {resettingBoardId === boardId ? 'Sending command…' : 'Clear Wi-Fi credentials'}
+                </Button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       <div className="overflow-x-auto rounded-2xl border border-ink-100 bg-white">
         <table className="w-full min-w-[640px] text-left text-sm">
           <thead className="border-b border-ink-100 bg-ink-50/80 text-xs uppercase tracking-wide text-ink-400">

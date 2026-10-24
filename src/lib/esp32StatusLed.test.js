@@ -16,8 +16,8 @@ import {
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..')
 
 describe('ESP32_S3_STATUS_LED (physical test constants)', () => {
-  it('uses GPIO21 + NEO_RGB (not Waveshare-assumed GRB/other pins)', () => {
-    assert.equal(ESP32_S3_STATUS_LED.pin, 21)
+  it('uses GPIO38 + NEO_RGB (not Waveshare-assumed GRB/other pins)', () => {
+    assert.equal(ESP32_S3_STATUS_LED.pin, 38)
     assert.equal(ESP32_S3_STATUS_LED.colorOrder, 'NEO_RGB')
     assert.equal(ESP32_S3_STATUS_LED.brightness, 40)
     assert.match(ESP32_S3_STATUS_LED.boardNote, /ESP32-S3 Dev Module/)
@@ -34,7 +34,7 @@ describe('buildStatusLedFragments(esp32s3)', () => {
   })
 
   it('documents Dev Module header — no Waveshare label', () => {
-    assert.match(led.headerNote, /GPIO21/)
+    assert.match(led.headerNote, /GPIO38/)
     assert.match(led.headerNote, /NEO_RGB/)
     assert.doesNotMatch(led.headerNote + led.globals, /\bWaveshare\b/i)
   })

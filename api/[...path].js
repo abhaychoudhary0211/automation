@@ -16,27 +16,52 @@ function send(res, status, body) {
   res.end(JSON.stringify(body))
 }
 
-/** Fire-and-forget POST to /api/mqtt-bridge when MQTT is configured. */
-function kickMqttBridge() {
+/** Return the bridge outcome for a specific command ID. */
+async function kickMqttBridge(commandId) {
   const token = process.env.MQTT_BRIDGE_TOKEN?.trim()
   const broker = process.env.MQTT_BROKER_URL?.trim()
-  if (!token || !broker) return
+  if (!token || !broker) return { status: 'unconfirmed' }
 
   const host = process.env.VERCEL_URL
     ? `https://${process.env.VERCEL_URL}`
     : process.env.APP_BASE_URL || 'http://127.0.0.1:8787'
 
-  fetch(`${host}/api/mqtt-bridge`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-  }).catch(() => {
-    /* bridge may be down; cron/manual POST can retry */
-  })
-}
+  try {
+    const response = await fetch(`${host}/api/mqtt-bridge`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+    })
 
+    let body = null
+    try {
+      body = await response.json()
+    } catch {
+      /* A non-JSON bridge response cannot confirm command processing. */
+    }
+
+    if (!response.ok) return { status: 'unconfirmed' }
+
+    const result = Array.isArray(body?.results)
+      ? body.results.find((item) => item?.id === commandId)
+      : null
+
+    if (!result) return { status: 'not_processed' }
+    if (result.status === 'sent') {
+      return {
+        status: 'sent',
+        topic: typeof result.topic === 'string' ? result.topic : '',
+      }
+    }
+    if (result.status === 'failed') return { status: 'failed' }
+
+    return { status: 'unconfirmed' }
+  } catch {
+    return { status: 'unconfirmed' }
+  }
+}
 function getPathSegments(req) {
   const raw = req.query?.path
   if (Array.isArray(raw)) return raw.map(String)
@@ -497,6 +522,116 @@ export default async function handler(req, res) {
         })
       }
 
+      // Queue a Wi-Fi-only reset for an owned, recently online ESP32 board.
+      if (
+        method === 'POST' &&
+        !id &&
+        (q('resetBoardWifi') === '1' || q('resetBoardWifi') === 'true')
+      ) {
+        const boardId = String(body.boardId || '').trim()
+        const requestedHomeId = String(body.homeId || '').trim()
+
+        if (!/^nxb-[a-f0-9]{12}$/i.test(boardId)) {
+          return send(res, 400, { error: 'Invalid boardId' })
+        }
+        if (!requestedHomeId) {
+          return send(res, 400, { error: 'homeId is required' })
+        }
+
+        const missingMqttEnv = [
+          'MQTT_BROKER_URL',
+          'MQTT_USERNAME',
+          'MQTT_PASSWORD',
+          'MQTT_BRIDGE_TOKEN',
+        ].filter((name) => !process.env[name]?.trim())
+
+        if (missingMqttEnv.length) {
+          return send(res, 503, {
+            error: 'MQTT bridge is not configured',
+            missing: missingMqttEnv,
+          })
+        }
+
+        const boardRef = db.collection('boards').doc(boardId)
+        const boardSnap = await boardRef.get()
+        if (!boardSnap.exists) {
+          return send(res, 404, { error: 'Board not found' })
+        }
+
+        const board = boardSnap.data() || {}
+        if (String(board.ownerId || '') !== userId) {
+          return send(res, 403, { error: 'Not your board' })
+        }
+        if (String(board.homeId || '') !== requestedHomeId) {
+          return send(res, 403, { error: 'Board does not belong to the selected home' })
+        }
+        if (board.status === 'revoked') {
+          return send(res, 409, { error: 'Board MQTT access has been revoked' })
+        }
+
+        await requireHomeAccess(db, userId, requestedHomeId)
+
+        const boardDevices = await db
+          .collection('devices')
+          .where('boardId', '==', boardId)
+          .get()
+
+        const now = Date.now()
+        const recentlyOnline = boardDevices.docs.some((deviceDoc) => {
+          const device = deviceDoc.data() || {}
+          const lastSeenAt = Number(device.lastSeenAt || 0)
+          return (
+            device.status === 'online' &&
+            lastSeenAt > 0 &&
+            now >= lastSeenAt &&
+            now - lastSeenAt <= 90_000
+          )
+        })
+
+        if (!recentlyOnline) {
+          return send(res, 409, {
+            error: 'Board is not recently online. Reconnect the board before requesting a Wi-Fi reset.',
+          })
+        }
+
+        const requestId = randomBytes(12).toString('hex')
+        const createdAt = Date.now()
+        const commandRef = await db.collection('deviceCommands').add({
+          homeId: requestedHomeId,
+          deviceId: boardId,
+          ownerId: userId,
+          mqttTopic: `boards/${boardId}/wifi`,
+          payload: { command: 'reset_wifi', requestId },
+          commandType: 'reset_wifi',
+          status: 'pending',
+          createdAt,
+        })
+
+        await writeActivity(db, {
+          homeId: requestedHomeId,
+          ownerId: userId,
+          type: 'device_updated',
+          message: `Requested Wi-Fi credential reset for board ${boardId}`,
+          meta: { boardId, commandId: commandRef.id, requestId },
+        })
+
+        const bridgeResult = await kickMqttBridge(commandRef.id)
+
+        return send(res, 202, {
+          ok: true,
+          status: 'queued',
+          boardId,
+          commandId: commandRef.id,
+          message:
+            bridgeResult.status === 'sent'
+              ? `Reset command was published to MQTT${bridgeResult.topic ? ` (${bridgeResult.topic})` : ''}. This does not confirm the ESP32 completed the reset.`
+              : bridgeResult.status === 'failed'
+                ? 'The bridge marked this reset command as failed. Check the bridge error before submitting another request.'
+                : bridgeResult.status === 'not_processed'
+                  ? 'Reset request remains queued. This bridge run did not process this command; check its status before retrying.'
+                  : 'Reset request remains queued, but publication could not be confirmed. Check the MQTT bridge.',
+        })
+      }
       // Revoke board MQTT access — POST /api/devices?revokeBoard=1
       if (
         method === 'POST' &&

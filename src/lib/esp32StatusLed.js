@@ -3,7 +3,7 @@
  *
  * Pin + color order come from the successful physical LED test on the user's
  * ESP32-S3 Dev Module board (Arduino: "ESP32S3 Dev Module"):
- *   GPIO 21 · Adafruit NeoPixel NEO_RGB (not GRB)
+ *   GPIO 38 · Adafruit NeoPixel NEO_RGB (not GRB)
  * Do not relabel this as Waveshare S3-Zero — that is a different product.
  *
  * Pure JS — safe to unit-test without Arduino / Vite ?raw imports.
@@ -11,12 +11,12 @@
 
 /** @type {{ pin: number, colorOrder: 'NEO_RGB', brightness: number, library: string, libraryUrl: string, boardNote: string }} */
 export const ESP32_S3_STATUS_LED = {
-  pin: 21,
+  pin: 38,
   colorOrder: 'NEO_RGB',
   brightness: 40,
   library: 'Adafruit NeoPixel',
   libraryUrl: 'https://github.com/adafruit/Adafruit_NeoPixel',
-  boardNote: 'ESP32-S3 Dev Module (physical LED test: GPIO21 + NEO_RGB)',
+  boardNote: 'ESP32-S3 Dev Module (physical LED test: GPIO38 + NEO_RGB)',
 }
 
 /** @deprecated Use ESP32_S3_STATUS_LED — kept for existing imports. */
