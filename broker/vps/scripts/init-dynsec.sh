@@ -26,7 +26,9 @@ ROLE_PRIORITY="${DYNSEC_ROLE_PRIORITY:-1}"
 MOSQUITTO_UID="${MOSQUITTO_UID:-1883}"
 MOSQUITTO_GID="${MOSQUITTO_GID:-1883}"
 PLUGIN_PATH="/usr/lib/mosquitto_dynamic_security.so"
-DYNSEC_JSON="$ROOT/dynamic-security.json"
+DYNSEC_DIR="$ROOT/dynsec-data"
+DYNSEC_JSON="$DYNSEC_DIR/dynamic-security.json"
+LEGACY_DYNSEC_JSON="$ROOT/dynamic-security.json"
 PASSWD_FILE="$ROOT/passwd"
 COMPOSE_FILE="$ROOT/docker-compose.yml"
 CONF_FILE="$ROOT/mosquitto.conf"
@@ -50,7 +52,8 @@ write_secret_file() {
   local value="$2"
   # No trailing newline in the secret file (exact password bytes)
   printf '%s' "$value" >"$dest"
-  chmod 600 "$dest"
+  chown "${MOSQUITTO_UID}:${MOSQUITTO_GID}" "$dest"
+  chmod 400 "$dest"
 }
 
 setup_secret_files() {
@@ -103,6 +106,9 @@ preflight() {
 
   command -v docker >/dev/null 2>&1 || die "docker not found"
   docker compose version >/dev/null 2>&1 || die "docker compose not available"
+  mkdir -p "$DYNSEC_DIR"
+  chown "${MOSQUITTO_UID}:${MOSQUITTO_GID}" "$DYNSEC_DIR"
+  chmod 750 "$DYNSEC_DIR"
 
   [[ -f "$COMPOSE_FILE" ]] || die "missing $COMPOSE_FILE"
   [[ -f "$CONF_FILE" ]] || die "missing $CONF_FILE"
@@ -144,6 +150,12 @@ preflight() {
 }
 
 create_dynsec_json_if_needed() {
+  # Preserve existing state when moving from a file mount to a writable directory mount.
+  if [[ ! -s "$DYNSEC_JSON" && -f "$LEGACY_DYNSEC_JSON" && -s "$LEGACY_DYNSEC_JSON" ]]; then
+    info "migrating existing DynSec config from $LEGACY_DYNSEC_JSON to $DYNSEC_JSON"
+    cp "$LEGACY_DYNSEC_JSON" "$DYNSEC_JSON" || die "failed to migrate existing DynSec config"
+  fi
+
   if [[ -f "$DYNSEC_JSON" && -s "$DYNSEC_JSON" ]]; then
     info "preserving existing $DYNSEC_JSON (will NOT run dynsec init / will NOT recreate admin)"
     return 0
@@ -157,25 +169,23 @@ create_dynsec_json_if_needed() {
   info "creating new DynSec config (one-time init) admin=$ADMIN_USER"
   # Admin password from mounted secret — not on docker argv / not in logs
   docker run --rm -u 0 \
-    -v "$ROOT:/mosquitto/config" \
+    -v "$DYNSEC_DIR:/mosquitto/dynsec" \
     -v "$ADMIN_SECRET_FILE:/run/nexus/admin_pass:ro" \
     -e "NEXUS_ADMIN_USER=$ADMIN_USER" \
     "$IMAGE" \
-    sh -c 'PASS=$(cat /run/nexus/admin_pass); exec mosquitto_ctrl dynsec init /mosquitto/config/dynamic-security.json "$NEXUS_ADMIN_USER" "$PASS"' \
+    sh -c 'PASS=$(cat /run/nexus/admin_pass); exec mosquitto_ctrl dynsec init /mosquitto/dynsec/dynamic-security.json "$NEXUS_ADMIN_USER" "$PASS"' \
     || die "mosquitto_ctrl dynsec init failed"
 
   [[ -f "$DYNSEC_JSON" && -s "$DYNSEC_JSON" ]] || die "init did not create $DYNSEC_JSON"
 }
 
 secure_dynsec_permissions() {
-  info "setting ownership ${MOSQUITTO_UID}:${MOSQUITTO_GID} mode 0640 on dynamic-security.json"
-  docker run --rm -u 0 -v "$ROOT:/mosquitto/config" "$IMAGE" \
-    sh -c "chown ${MOSQUITTO_UID}:${MOSQUITTO_GID} /mosquitto/config/dynamic-security.json && chmod 640 /mosquitto/config/dynamic-security.json" \
-    || die "failed to set DynSec JSON permissions"
-
-  if command -v stat >/dev/null 2>&1; then
-    info "host file mode: $(stat -c '%a %u:%g' "$DYNSEC_JSON" 2>/dev/null || stat -f '%OLp %u:%g' "$DYNSEC_JSON" 2>/dev/null || echo unknown)"
-  fi
+  chown "${MOSQUITTO_UID}:${MOSQUITTO_GID}" "$DYNSEC_DIR"
+  chmod 750 "$DYNSEC_DIR"
+  chown "${MOSQUITTO_UID}:${MOSQUITTO_GID}" "$DYNSEC_JSON"
+  chmod 640 "$DYNSEC_JSON"
+  info "host directory mode: $(stat -c '%a %u:%g' "$DYNSEC_DIR" 2>/dev/null || echo unknown)"
+  info "host file mode: $(stat -c '%a %u:%g' "$DYNSEC_JSON" 2>/dev/null || echo unknown)"
 }
 
 start_or_restart_broker() {

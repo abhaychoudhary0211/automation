@@ -36,3 +36,4 @@ secrets/*
 *serviceAccount*.json
 service-account*.json
 
+broker/vps/dynsec-data/

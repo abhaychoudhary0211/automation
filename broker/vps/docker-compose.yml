@@ -17,8 +17,8 @@ services:
       - '8883:8883'
     volumes:
       - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
-      # Must be a file (init script creates it). A missing path becomes a directory mount — preflight catches that.
-      - ./dynamic-security.json:/mosquitto/config/dynamic-security.json
+      # Dynamic Security needs a writable directory to persist client and ACL changes.
+      - ./dynsec-data:/mosquitto/dynsec
       - ./certs/fullchain.pem:/mosquitto/certs/fullchain.pem:ro
       - ./certs/privkey.pem:/mosquitto/certs/privkey.pem:ro
       - mosquitto-data:/mosquitto/data
