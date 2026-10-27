@@ -223,7 +223,7 @@ export async function resetOwnerBoardCredentials(userId: string, boardId: string
   if (String(data.status) === 'revoked') throw new HttpError(409, 'Board is revoked')
 
   const mqttPassword = randomBytes(24).toString('base64url')
-  await resetBoardMqttPassword(id, mqttPassword)
+  await registerBoardMqttUser(id, mqttPassword)
   await ref.update({
     mqttPasswordHash: hashSecret(mqttPassword),
     mqttPasswordSealed: sealBoardPassword(mqttPassword),
